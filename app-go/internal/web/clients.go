@@ -280,9 +280,11 @@ func (u *ui) clientFormError(w http.ResponseWriter, r *http.Request, user app.Us
 		return
 	}
 	p.FieldErrors = map[string]string{}
+	onFields := 0
 	for k, msg := range appErr.Details {
 		if k == "name" {
 			p.FieldErrors["name"] = msg
+			onFields++
 		} else {
 			p.Error = detailsText(appErr)
 		}
@@ -293,7 +295,7 @@ func (u *ui) clientFormError(w http.ResponseWriter, r *http.Request, user app.Us
 	case len(appErr.Details) == 0:
 		p.Error = appErr.Message
 	}
-	toast(w, toastError, "The client was not saved", notSaved(appErr))
+	toast(w, toastError, "The client was not saved", notSaved(appErr, onFields))
 	u.clientForm(w, r, user, http.StatusUnprocessableEntity, p)
 }
 
@@ -420,6 +422,7 @@ func (u *ui) saveCondition(w http.ResponseWriter, r *http.Request, user app.User
 		u.clientsChanged(w, r, http.StatusOK, toastSuccess, `Condition of "`+saved.Name+`" saved`, "", true)
 	case errors.As(err, &appErr) && appErr.Kind == app.KindInvalid:
 		p := pages.ConditionBuilderProps{ClientID: c.ID, ClientName: c.Name, Tree: tree, Errors: map[string]string{}, Unsaved: true}
+		onFields := 0 // problems shown under their expression
 		for k, msg := range appErr.Details {
 			switch {
 			case k == "enabled": // msg is app.NeedsConditionMessage
@@ -430,11 +433,12 @@ func (u *ui) saveCondition(w http.ResponseWriter, r *http.Request, user app.User
 					path += "." + field
 				}
 				p.Errors[path] = msg
+				onFields++
 			default:
 				p.Error = detailsText(appErr)
 			}
 		}
-		toast(w, toastError, "The condition was not saved", notSaved(appErr))
+		toast(w, toastError, "The condition was not saved", notSaved(appErr, onFields))
 		u.renderBuilder(w, r, user, http.StatusUnprocessableEntity, p)
 	default:
 		u.fail(w, r, err)

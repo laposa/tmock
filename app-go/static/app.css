@@ -396,16 +396,16 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
   margin: auto;
   width: 1em;
   height: 1em;
-  border: 2px solid var(--color-on-surface);
+  border: 2px solid var(--busy-color, var(--color-on-surface));
   border-right-color: transparent;
   border-radius: 50%;
   animation: button-busy 0.8s linear infinite;
 }
 
-.button--primary.htmx-request::after,
-.htmx-request .button--primary[type="submit"]::after { border-color: var(--color-on-primary); border-right-color: transparent; }
-.button--danger.htmx-request::after { border-color: var(--color-on-danger); border-right-color: transparent; }
-.button--text.htmx-request::after { border-color: var(--color-link); border-right-color: transparent; }
+/* The spinner in the colour the variant's text would have. */
+.button--primary { --busy-color: var(--color-on-primary); }
+.button--danger { --busy-color: var(--color-on-danger); }
+.button--text { --busy-color: var(--color-link); }
 
 @keyframes button-busy { to { transform: rotate(360deg); } }
 
@@ -1207,6 +1207,11 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
 
 @media (prefers-reduced-motion: reduce) {
   :root:has(.htmx-request) .loading-bar { animation: none; opacity: 1; transform: scaleX(1); transition: opacity 0s 150ms; }
+  /* A still, dotted ring instead of a spinning one. */
   .button.htmx-request::after,
-  .htmx-request .button[type="submit"]::after { animation: none; border-right-color: currentColor; }
+  .htmx-request .button[type="submit"]::after {
+    animation: none;
+    border-style: dotted;
+    border-right-color: var(--busy-color, var(--color-on-surface));
+  }
 }

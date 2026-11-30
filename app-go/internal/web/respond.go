@@ -134,15 +134,18 @@ func failTitle(status int) string {
 	return "Not done"
 }
 
-// notSaved is the message of a "… was not saved" toast after a failed form save. Every
-// problem is shown in the re-rendered form, next to its field or above the fields, so
-// with field problems the toast says where to look, rather than "Validation failed" or
-// the messages without their field names (I16). A problem that is not about a field (a
-// taken name, the last admin) is the message itself.
-func notSaved(e *app.Error) string {
+// notSaved is the message of a "… was not saved" toast after a failed form save; onFields
+// is how many of e's details the re-rendered form shows next to a field. When all of
+// them are, the toast says where to look, rather than "Validation failed" or the
+// messages without their field names (I16). Otherwise some are shown above the fields,
+// not highlighted, and the toast gives the messages themselves. A problem that is not
+// about a field (a taken name, the last admin) is the message itself.
+func notSaved(e *app.Error, onFields int) string {
 	switch n := len(e.Details); {
 	case n == 0:
 		return e.Message
+	case onFields < n:
+		return detailsText(e)
 	case n == 1:
 		return "Correct the highlighted field and try again."
 	default:

@@ -119,7 +119,7 @@ func (u *ui) serviceFormError(w http.ResponseWriter, r *http.Request, user app.U
 	if appErr.Kind == app.KindConflict {
 		p.Error = appErr.Message
 	}
-	toast(w, toastError, "The service was not saved", notSaved(appErr))
+	toast(w, toastError, "The service was not saved", notSaved(appErr, len(appErr.Details)))
 	u.serviceForm(w, r, user, http.StatusUnprocessableEntity, p)
 }
 

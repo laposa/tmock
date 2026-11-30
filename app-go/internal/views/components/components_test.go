@@ -128,7 +128,7 @@ func TestToastRegion(t *testing.T) {
 		`<div class="toasts" id="toasts" x-data="toasts" aria-live="polite">`+
 			`<template x-for="toast in items" x-bind:key="toast.id">`+
 			`<div class="toast" x-bind:data-type="toast.type" role="status" `+
-			`x-on:mouseenter="toast.pause" x-on:mouseleave="toast.resume" x-on:focusin="toast.pause" x-on:focusout="toast.resume">`+
+			`x-on:mouseenter="toast.hoverIn" x-on:mouseleave="toast.hoverOut" x-on:focusin="toast.focusIn" x-on:focusout="toast.focusOut">`+
 			`<div class="toast__text">`+
 			`<strong class="toast__title" x-text="toast.title"></strong>`+
 			`<p class="toast__message" x-show="toast.message" x-text="toast.message"></p></div>`+
@@ -256,12 +256,12 @@ func TestCollapsible(t *testing.T) {
 
 func TestPopover(t *testing.T) {
 	check(t, "preformatted", Popover(PopoverProps{ID: "p", Trigger: g.Text("[trigger]"), Text: "{\n  \"a\": 1\n}", Preformatted: true}),
-		`<div class="popover" x-data="popover" x-on:mouseenter="show" x-on:mouseleave="hide" x-on:focusin="show" x-on:focusout="hide" x-on:keydown.escape="dismiss">[trigger]`+
+		`<div class="popover" x-data="popover" x-on:mouseenter="show" x-on:mouseleave="hide" x-on:focusin="show" x-on:focusout="hide" x-on:keydown.escape.window="dismiss">[trigger]`+
 			`<div class="popover__panel" id="p" popover="manual" role="tooltip"><pre class="popover__text popover__text--pre">{
   &#34;a&#34;: 1
 }</pre></div></div>`)
 	check(t, "text", Popover(PopoverProps{ID: "p", Trigger: g.Text("[trigger]"), Text: "<x>"}),
-		`<div class="popover" x-data="popover" x-on:mouseenter="show" x-on:mouseleave="hide" x-on:focusin="show" x-on:focusout="hide" x-on:keydown.escape="dismiss">[trigger]`+
+		`<div class="popover" x-data="popover" x-on:mouseenter="show" x-on:mouseleave="hide" x-on:focusin="show" x-on:focusout="hide" x-on:keydown.escape.window="dismiss">[trigger]`+
 			`<div class="popover__panel" id="p" popover="manual" role="tooltip"><p class="popover__text">&lt;x&gt;</p></div></div>`)
 }
 

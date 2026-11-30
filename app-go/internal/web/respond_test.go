@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/laposa/tmock/app-go/internal/app"
 )
 
 // Browsers read header values as Latin-1, so HX-Trigger must be ASCII; otherwise a toast
@@ -43,6 +45,29 @@ func TestASCIIJSON(t *testing.T) {
 	} {
 		if got := asciiJSON([]byte(in)); got != want {
 			t.Errorf("asciiJSON(%s) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// I16: the toast points at highlighted fields only when every problem is on a field.
+func TestNotSaved(t *testing.T) {
+	invalid := app.Invalid
+	cases := []struct {
+		name     string
+		err      *app.Error
+		onFields int
+		want     string
+	}{
+		{"no details", app.Conflict(`A service with path "svc" already exists`), 0, `A service with path "svc" already exists`},
+		{"one on a field", invalid(map[string]string{"name": "is required"}), 1, "Correct the highlighted field and try again."},
+		{"all on fields", invalid(map[string]string{"name": "is required", "path": "is required"}), 2, "Correct the 2 highlighted fields and try again."},
+		// The enable rule is shown above the builder, not on a field (review of I16).
+		{"one above the fields", invalid(map[string]string{"enabled": "a client needs a condition before it can be enabled"}), 0,
+			"A client needs a condition before it can be enabled"},
+	}
+	for _, tc := range cases {
+		if got := notSaved(tc.err, tc.onFields); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

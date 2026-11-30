@@ -142,7 +142,7 @@ func (u *ui) accountFormError(w http.ResponseWriter, r *http.Request, p pages.Ac
 	case len(appErr.Details) == 0:
 		p.Error = appErr.Message
 	}
-	toast(w, toastError, "The user was not saved", notSaved(appErr))
+	toast(w, toastError, "The user was not saved", notSaved(appErr, len(appErr.Details)))
 	u.accountForm(w, r, http.StatusUnprocessableEntity, p)
 }
 
@@ -221,7 +221,7 @@ func (u *ui) myAccountError(w http.ResponseWriter, r *http.Request, p pages.MyAc
 	case len(appErr.Details) == 0:
 		p.Error = appErr.Message
 	}
-	toast(w, toastError, "Your account was not saved", notSaved(appErr))
+	toast(w, toastError, "Your account was not saved", notSaved(appErr, len(appErr.Details)))
 	if isHTMX(r) {
 		u.render(w, r, http.StatusUnprocessableEntity, pages.MyAccountForm(p))
 		return

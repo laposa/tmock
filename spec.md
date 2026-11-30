@@ -1527,9 +1527,18 @@ implementation is new.
   - **Loading.** `components.LoadingBar`, a thin bar at the top, shows while any request
     is in flight (CSS `:root:has(.htmx-request)`, from 150 ms, so fast requests do not
     flicker; static under `prefers-reduced-motion`). A button whose request is in flight
-    (or a submit button of a form whose request is) shows a spinner and takes no clicks,
-    so a double click sends one request; the bar is hidden behind an open dialog, the
-    button is not.
+    (or a submit button of a form whose request is) shows a spinner and takes no clicks;
+    a second submit of a form whose request is in flight (Enter again) is stopped in the
+    capture phase before htmx sees it, so a double click or a double Enter sends one
+    request. The bar is hidden behind an open dialog, the button is not.
+  - Found in the review after I16: the focus record is kept per request (a `WeakMap` on
+    htmx's request `ctx`, restored on that request's `htmx:after:swap`), so overlapping
+    requests do not overwrite each other's; it includes the method (`hx-delete …/token`
+    is not `hx-post …/token`). Toasts are held by hover and by focus independently.
+    Escape closes a popover opened by hovering too (`keydown.escape.window`). The
+    "Correct the N highlighted fields" toast is used only when every problem is shown on
+    a field; otherwise the toast gives the messages (the enable rule is shown above the
+    builder, not on a field).
   - **Error toasts.** After a failed form save the toast says "Correct the N highlighted
     fields and try again." when there are field problems (they are shown in the form),
     instead of "Validation failed" or the messages without their field names; otherwise
