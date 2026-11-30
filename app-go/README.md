@@ -4,7 +4,7 @@ The Go rewrite of Tmock: REST API, proxy/mock engine and server-rendered dashboa
 module and one binary. The legacy Node app lives in `../api` and `../app` until cutover.
 
 - **Why and what:** [../intent.md](../intent.md) and [../spec.md](../spec.md).
-- **Status:** iteration **I14** (OpenAPI and swagger). You can log in and manage services, scenarios,
+- **Status:** iteration **I15** (legacy import). You can log in and manage services, scenarios,
   clients (with the condition builder, scenario assignments and client tokens), and, as an
   admin, user accounts; every user can edit their own account. The REST API has login,
   logout, `me` and CRUD on `/api/service`, `/api/scenario`, `/api/client` (with client tokens)
@@ -12,8 +12,9 @@ module and one binary. The legacy Node app lives in `../api` and `../app` until 
   their conditions, picks a scenario (including its request condition) and mocks the
   response (or forwards the request unchanged); a body that starts with
   `<% TEMPLATE: LiquidJS %>` is a Liquid template, rendered on every request. The REST API
-  is documented in `openapi/openapi.json`, browsable at `/swagger`. Progress is tracked in
-  spec §16.
+  is documented in `openapi/openapi.json`, browsable at `/swagger`. `tmock import-legacy`
+  copies services, scenarios and clients from the legacy app's database. Progress is
+  tracked in spec §16.
 
 ## Prerequisites
 
@@ -95,6 +96,7 @@ your `PATH`, so run it as `bin/tmock <command>` from `app-go/` (or without build
 | `bin/tmock serve` (default) | Runs the server. Refuses to start while migrations are pending, unless `MIGRATE_ON_START=true`, which applies them first |
 | `bin/tmock migrate` | Applies pending migrations from `internal/db/migrations/` and exits. Safe to run concurrently |
 | `bin/tmock seed` | Creates the first admin from `ADMIN_NAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` if there are no users; otherwise does nothing |
+| `bin/tmock import-legacy --legacy-dsn <dsn> [--dry-run]` | Imports services, scenarios and clients from the legacy database (read-only) into this one, which must have none yet, and prints a report. `LEGACY_DATABASE_URL` can hold the DSN instead |
 
 Exporting logs to the local collector:
 
@@ -222,6 +224,49 @@ needs internet access; its CSP allows only those two files and its own inline sc
 The document is written by hand. When you add, remove or change an API route, update
 `openapi/openapi.json` in the same change: `go test ./openapi` fails while a registered route
 is missing from it, or it documents one that does not exist.
+
+**Legacy import** (I15, spec §13.1). Try it against a copy of the legacy database, never
+the production one directly (the import only reads from it, but a copy costs nothing):
+
+```bash
+# load a pg_dump of the legacy database into a database of its own, e.g. in the dev container:
+docker exec tmock-go-postgres-1 psql -U tmock -d postgres -c 'CREATE DATABASE legacy_copy'
+docker exec -i tmock-go-postgres-1 psql -U tmock -d legacy_copy < tmock_dump.sql
+export LEGACY_DATABASE_URL='postgres://tmock:tmock@localhost:5432/legacy_copy?sslmode=disable'
+bin/tmock import-legacy --dry-run   # the report; writes nothing
+bin/tmock import-legacy             # imports into DATABASE_URL, in one transaction
+```
+
+The target needs the current schema (`bin/tmock migrate`) and must have no services,
+scenarios or clients; users do not count, so `bin/tmock seed` can run first. A second run
+refuses. The report lists everything that was not taken over as it was (each one is also
+logged as `tmock.import.issue`): for example a request condition that does not parse is
+dropped, and a client whose condition had to change is imported disabled. Legacy client
+tokens keep working. The dumps contain password hashes and tokens: keep them out of git
+(`/tmock_dump_*.sql` is ignored at the repository root).
+
+**Production image** (spec §13.2). `app-go/Dockerfile` builds on Docker Hardened Images: the
+Go toolchain image `dhi.io/golang:*-dev` for the build, `dhi.io/static` (no shell, no package
+manager, CA certificates and tzdata, user 65532) for the runtime, both pinned by digest. The
+registry needs a (free) Docker Hub account:
+
+```bash
+docker login dhi.io
+make docker                                   # from app-go/; same as: docker build -f app-go/Dockerfile -t tmock-go . (from the root)
+docker run --rm tmock-go help
+docker run --rm --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e DATABASE_URL='postgres://tmock:tmock@localhost:5432/tmock?sslmode=disable' tmock-go migrate
+docker run --rm --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e DATABASE_URL='postgres://tmock:tmock@localhost:5432/tmock?sslmode=disable' tmock-go   # serve on :3000
+```
+
+The image is about 25 MB and works with a read-only root filesystem and no capabilities;
+run it that way in production. The build context is the repository root, but
+`Dockerfile.dockerignore` (an allowlist) sends only `go.mod`, `go.sum`, `cmd/`, `internal/`,
+`openapi/` and `static/`, without tests: database dumps, `.env` files and `node_modules`
+never reach the build. When a package outside those directories becomes part of the
+binary, add it there. To update a base image, change its tag and digest together (the
+commands are in the Dockerfile).
 
 Without `SESSION_SECRET`, sessions end when the server restarts (spec §9.2); set one in `.env` to
 keep them.
@@ -357,6 +402,8 @@ remaining logs 5 s to be sent.
 See spec §2.3 for the full layout. What exists so far:
 
 ```
+Dockerfile            production image on Docker Hardened Images (spec §13.2); its build
+                      context allowlist is Dockerfile.dockerignore
 cmd/tmock/            the binary: config, logging set-up, lifecycle; the only package that
                       wires the UI into the server
 cmd/echo-upstream/    dev tool: a fake upstream that echoes each request as JSON
@@ -374,13 +421,14 @@ internal/config/      configuration and .env loading (spec §4)
 internal/db/          connection pool, typed errors, migration runner and migrations (spec §3.3, §5)
 internal/db/dbtest/   per-test schemas for DB integration tests
 internal/expr/        request-condition expressions: parser with error positions, evaluation (spec §7.4)
+internal/legacyimport/  `import-legacy`: reads the legacy mp_* tables, maps them (spec §13.1), report
 internal/liquid/      the Liquid template subset of response bodies: parser, bounded renderer,
                       filters, strftime dates (spec §8)
 internal/password/    PBKDF2 password hashing (spec §9.1)
 internal/proxy/       /api/proxy/: service lookup, scenario selection, mocking, upstream forwarding,
                       proxy log (spec §7)
 internal/store/       repositories over database/sql (users, sessions, services, scenarios,
-                      clients, and the catalog snapshot read)
+                      clients, the catalog snapshot read, and the legacy import's write)
 internal/condition/   client conditions: JSON model, parsing, validation, the empty rule
 internal/condition/builder/  the condition builder's tree: form ↔ tree ↔ condition, and its edits
 internal/httpx/       HTTP plumbing: error format, JSON decode/encode, Optional[T], Validator,

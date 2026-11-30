@@ -133,6 +133,10 @@ func (a *App) DeleteService(ctx context.Context, actor Actor, path string) (Serv
 	return serviceFromStore(s), nil
 }
 
+// CheckService validates the fields of a service as a create does (spec §6.4); the legacy
+// import uses it. The fields must already be trimmed.
+func CheckService(f store.ServiceFields) error { return validateService(f) }
+
 // validateService checks the fields of a service as they will be stored (spec §6.4).
 func validateService(f store.ServiceFields) error {
 	var v httpx.Validator

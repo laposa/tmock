@@ -5,6 +5,7 @@
 GO      ?= go
 GOFMT   ?= gofmt
 COMPOSE ?= docker compose
+IMAGE   ?= tmock-go
 
 # The database `make db-up` starts; DB integration tests create their own schemas in it.
 TMOCK_DB_PORT           ?= 5432
@@ -58,6 +59,10 @@ fmt-check: ## Fail if any Go file is not gofmt-formatted
 
 .PHONY: check
 check: fmt-check vet test ## fmt-check + vet + test (the Definition of Done basics)
+
+.PHONY: docker
+docker: ## Build the production image (Docker Hardened Images; needs `docker login dhi.io`) as $(IMAGE)
+	docker build -f Dockerfile -t $(IMAGE) ..
 
 .PHONY: vendor-js
 vendor-js: ## Re-download vendored JS and verify it against static/vendor/VERSIONS

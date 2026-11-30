@@ -32,6 +32,12 @@ const PingTimeout = 10 * time.Second
 // says where it tried to connect (with the password masked) and what to check, so a
 // misconfigured start-up is easy to diagnose.
 func Open(ctx context.Context, dsn string) (*sql.DB, error) {
+	return OpenFrom(ctx, dsn, "DATABASE_URL (or DATABASE_*)")
+}
+
+// OpenFrom is Open for a DSN that comes from setting, which a failed connection's message
+// tells the user to check (for example "--legacy-dsn (or LEGACY_DATABASE_URL)").
+func OpenFrom(ctx context.Context, dsn, setting string) (*sql.DB, error) {
 	pool, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("database configuration: %w", err)
@@ -44,13 +50,13 @@ func Open(ctx context.Context, dsn string) (*sql.DB, error) {
 	defer cancel()
 	if err := pool.PingContext(ctx); err != nil {
 		_ = pool.Close()
-		return nil, connectError(dsn, err)
+		return nil, connectError(dsn, setting, err)
 	}
 	return pool, nil
 }
 
 // connectError explains a failed start-up ping.
-func connectError(dsn string, err error) error {
+func connectError(dsn, setting string, err error) error {
 	where := Redact(dsn)
 	var hint string
 	switch {
@@ -61,7 +67,7 @@ func connectError(dsn string, err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		hint = fmt.Sprintf("no answer within %s; check the host and port and that PostgreSQL is running", PingTimeout)
 	default:
-		hint = "check DATABASE_URL (or DATABASE_*) and that PostgreSQL is running (make db-up)"
+		hint = "check " + setting + " and that PostgreSQL is running (make db-up)"
 	}
 	return fmt.Errorf("cannot connect to the database at %s: %s (cause: %w)", where, hint, err)
 }

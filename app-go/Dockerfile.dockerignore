@@ -1,0 +1,19 @@
+# Build context of app-go/Dockerfile (the repository root). BuildKit reads this file
+# instead of a root .dockerignore because it sits next to the Dockerfile with its name.
+#
+# An allowlist: everything is excluded, then only what the Go build needs comes back.
+# Keep it that way, so that nothing new at the root (dumps, backups, secrets) can ever
+# reach the build.
+*
+
+!app-go/go.mod
+!app-go/go.sum
+!app-go/cmd/
+!app-go/internal/
+!app-go/openapi/
+!app-go/static/
+
+# Never needed in the image, even inside the allowed directories.
+app-go/**/testdata/
+app-go/**/*_test.go
+app-go/**/.env*

@@ -42,6 +42,11 @@ Commands:
   migrate  Apply pending database migrations and exit.
   seed     Create the first admin from ADMIN_NAME, ADMIN_EMAIL and ADMIN_PASSWORD if there
            are no users yet, and exit.
+  import-legacy --legacy-dsn postgres://user:pass@host/db [--dry-run]
+           Import services, scenarios and clients from the legacy app's database into
+           this one, which must have none yet, and print a report. The DSN can come from
+           LEGACY_DATABASE_URL instead, which keeps the password out of the shell
+           history. --dry-run prints the report without writing anything.
   help     Show this help.
 
 Configuration comes from the environment and an optional .env file in the working
@@ -67,10 +72,17 @@ func run(ctx context.Context, args []string, env config.Lookup, stdout, stderr i
 	if len(args) > 0 {
 		cmd = args[0]
 	}
+	var imp importOptions
 	switch cmd {
 	case "serve", "migrate", "seed":
 		if len(args) > 1 {
 			fmt.Fprintf(stderr, "%s takes no arguments\n\n%s", cmd, usage)
+			return 2
+		}
+	case "import-legacy":
+		var err error
+		if imp, err = parseImportArgs(args[1:], env); err != nil {
+			fmt.Fprintf(stderr, "import-legacy: %v\n\n%s", err, usage)
 			return 2
 		}
 	case "help", "-h", "-help", "--help":
@@ -112,6 +124,8 @@ func run(ctx context.Context, args []string, env config.Lookup, stdout, stderr i
 		err = migrate(ctx, logs.logger, pool)
 	case "seed":
 		err = seed(ctx, logs.logger, pool, cfg.Admin, password.Default)
+	case "import-legacy":
+		err = importLegacy(ctx, logs.logger, pool, imp, stdout)
 	default:
 		err = runServer(ctx, logs.logger, cfg, pool)
 	}

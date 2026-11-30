@@ -74,6 +74,14 @@ const (
 	AttrCatalogScenarios = "tmock.catalog.scenarios"
 	AttrCatalogClients   = "tmock.catalog.clients"
 
+	AttrLegacyID        = "tmock.legacy.id"     // an id in the legacy database (a service's path)
+	AttrImportReason    = "tmock.import.reason" // what the legacy import changed, and why
+	AttrImportDryRun    = "tmock.import.dry_run"
+	AttrImportServices  = "tmock.import.services"
+	AttrImportScenarios = "tmock.import.scenarios"
+	AttrImportClients   = "tmock.import.clients"
+	AttrImportIssues    = "tmock.import.issues"
+
 	AttrMigrationVersion = "tmock.migration.version"
 	AttrMigrationName    = "tmock.migration.name"
 
