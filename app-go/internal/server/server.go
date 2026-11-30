@@ -17,7 +17,9 @@ import (
 
 // Options configures the handler.
 type Options struct {
-	// UI serves every path outside /api/, /status and /swagger. If nil, those paths are 404.
+	// UI serves every path outside /api/ and /status, except GET /swagger and
+	// GET /swagger/openapi.json (other /swagger paths and methods reach it too). If nil,
+	// those paths are 404.
 	UI http.Handler
 	// API adds the REST routes of spec §6.4. If nil, only the health checks are served.
 	API *api.API

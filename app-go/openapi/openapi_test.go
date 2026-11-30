@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -26,6 +27,7 @@ type operation struct {
 	Tags        []string                   `json:"tags"`
 	Responses   map[string]json.RawMessage `json:"responses"`
 	Parameters  []parameter                `json:"parameters"`
+	RequestBody json.RawMessage            `json:"requestBody"`
 }
 
 type parameter struct {
@@ -65,19 +67,71 @@ type recorder []string
 
 func (r *recorder) Handle(pattern string, _ http.Handler) { *r = append(*r, pattern) }
 
-// registered returns every route of the REST API, as internal/server registers them.
-func registered() []string {
+// registered returns every route of the REST API, as internal/server registers them, in
+// the form routeKey gives, and a problem for each pattern it cannot compare.
+func registered() (routes, problems []string) {
 	var r recorder
 	api.RegisterHealth(&r)
 	api.New(nil, nil, nil).Register(&r) // registering touches none of the dependencies
-	slices.Sort(r)
-	return r
+	for _, pattern := range r {
+		key, err := routeKey(pattern)
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		routes = append(routes, key)
+	}
+	slices.Sort(routes)
+	return routes, problems
+}
+
+var (
+	restWildcard = regexp.MustCompile(`\{([^{}]+)\.\.\.\}`)
+	methodToken  = regexp.MustCompile(`^[A-Z]+$`)
+)
+
+// routeKey turns an http.ServeMux pattern into the "METHOD /path" form of an OpenAPI
+// operation: {name...} becomes {name} (OpenAPI has no rest wildcard) and {$} is dropped
+// ("/x/{$}" is the path "/x/"). A pattern without a method, or with a host, has no single
+// OpenAPI operation, so it is an error; the API registers neither.
+func routeKey(pattern string) (string, error) {
+	f := strings.Fields(pattern)
+	switch {
+	case len(f) == 1:
+		return "", fmt.Errorf("route %q has no method; register it with one so that it can be documented", pattern)
+	case len(f) != 2 || !methodToken.MatchString(f[0]):
+		return "", fmt.Errorf("route %q is not a \"METHOD /path\" pattern", pattern)
+	case !strings.HasPrefix(f[1], "/"):
+		return "", fmt.Errorf("route %q has a host; OpenAPI paths cannot express it", pattern)
+	}
+	path := restWildcard.ReplaceAllString(strings.ReplaceAll(f[1], "{$}", ""), "{$1}")
+	return f[0] + " " + path, nil
+}
+
+func TestRouteKey(t *testing.T) {
+	for _, tc := range []struct{ pattern, want string }{
+		{"GET /api/service/{path}", "GET /api/service/{path}"},
+		{"GET  /api/x", "GET /api/x"},
+		{"GET /api/files/{rest...}", "GET /api/files/{rest}"},
+		{"GET /api/dir/{$}", "GET /api/dir/"},
+		{"/api/x", ""},
+		{"GET example.com/api/x", ""},
+		{"get /api/x", ""},
+	} {
+		got, err := routeKey(tc.pattern)
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("routeKey(%q) = %q, %v; want %q", tc.pattern, got, err, tc.want)
+		}
+	}
 }
 
 // Spec §6.5: every registered API route appears in openapi.json, and vice versa.
 func TestRouteCoverage(t *testing.T) {
 	doc := documented(parse(t))
-	routes := registered()
+	routes, problems := registered()
+	for _, p := range problems {
+		t.Error(p)
+	}
 	if len(routes) == 0 {
 		t.Fatal("no routes registered")
 	}
@@ -136,6 +190,14 @@ func TestDocumentIsConsistent(t *testing.T) {
 			}
 			if !slices.ContainsFunc(keys(op.Responses), func(c string) bool { return c[0] == '2' }) {
 				t.Errorf("%s: no 2xx response", where)
+			}
+			// Every body is read through the 10 MB limit, and every unsafe method passes
+			// the cross-origin check (spec §6.2, §9.3).
+			if op.RequestBody != nil && op.Responses["413"] == nil {
+				t.Errorf("%s: takes a body but documents no 413", where)
+			}
+			if m != "get" && m != "head" && m != "options" && op.Responses["403"] == nil {
+				t.Errorf("%s: documents no 403 (cross-origin requests are rejected)", where)
 			}
 			declared := map[string]bool{}
 			for _, p := range append(shared, op.Parameters...) {

@@ -841,6 +841,32 @@ that loads `swagger-ui-dist` from a CDN, with a CSP exception for that page only
 `GET /swagger/openapi.json` serves the spec. A unit test MUST check that every registered API route
 appears in the spec, and vice versa.
 
+Found in I14:
+
+- The document and the page live in the top-level package `openapi` (like `static`), which
+  `internal/server` registers on its main mux, outside the API's JSON fallback. Only `GET` is
+  routed; other methods on `/swagger` go to the UI, like any path it does not know.
+- The route-coverage test (`openapi/openapi_test.go`) needs the route patterns, which
+  `http.ServeMux` does not list. So `(*api.API).Register` takes an `api.Mux` (only `Handle`),
+  and the health checks moved to `api.RegisterHealth`; the test registers both on a recorder
+  and compares `METHOD /path` with the document's operations, both ways. It also checks that
+  operation ids are unique, every operation has a tag and a 2xx response, every path
+  parameter is declared, and every `$ref` resolves. After review: patterns are normalised
+  first (`{name...}` → `{name}`, `{$}` dropped), and one without a method or with a host fails
+  the test with its own message; every operation with a body documents `413`, and every
+  `POST`/`PUT`/`PATCH`/`DELETE` documents `403` (cross-origin rejection, §9.3).
+- Swagger UI (`swagger-ui-dist` 5.36.0) is loaded from jsDelivr with Subresource Integrity
+  hashes; the version and hashes are constants in `openapi/openapi.go`. The page's one inline
+  script (the `SwaggerUIBundle` call) is allowed by its SHA-256 hash, so the page needs no
+  third route. The validator badge is off, so the document is never sent to
+  `validator.swagger.io`.
+- "Try it out" works with the session cookie because its requests are same-origin: the
+  browser sends `tmock_session` itself (it is `HttpOnly`, so it cannot be typed into the
+  "Authorize" dialog). Logging in with `POST /api/auth/login` on the page is enough. The
+  client token can be entered there (`X-Client-Token`).
+- The proxy (`/api/proxy/…`) is not in the document: it is not an API route and forwards any
+  method and path. The description says so.
+
 ---
 
 ## 7. Proxy and mock engine
@@ -1306,7 +1332,10 @@ transparent.
 `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`,
 `Strict-Transport-Security: max-age=31536000; includeSubDomains` (production only),
 `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`. The swagger page gets a relaxed
-CSP that allows the CDN.
+CSP that allows the CDN. Found in I14: it is the CSP above with only two additions, the exact
+Swagger UI script URL and the inline script's `sha256-` hash in `script-src`, and the exact
+stylesheet URL in `style-src` (no `unsafe-inline`, no `unsafe-eval`; Swagger UI 5 needs
+neither). `/swagger/openapi.json` gets the normal CSP.
 
 ### 9.5 CORS
 
@@ -2279,7 +2308,7 @@ Update this table as issues are created and closed.
 | I11 | Request-condition expressions | | In review | `internal/expr` (lexer, recursive-descent parser with positions, evaluator; depth limit 64; fuzzed); numbers exact to 512 bits; `$request.path` is the full path; body JSON also without a content type; parsed once per catalog build, a broken stored condition leaves its scenario out; the condition is evaluated last and the body read lazily, buffered bodies forwarded with `Content-Length`; save errors are `column N: …` (in the text as written) next to the field; framing headers in scenarios noted for I13 |
 | I12 | Liquid template subset | | In review | `internal/liquid` (tokenizer with whitespace control, raw and nested comments; parser with line and column; renderer bounded by steps, bytes and depth; fuzzed); positions in the body as stored, marker included; a failed render sends the body as stored and logs `tmock.template.render_failed`; templates parsed once per catalog build, a stored broken one keeps its scenario and takes the fallback; rendered when the response is written; `time/tzdata` in `internal/liquid`, tested with `TZ=Europe/Dublin` in a child process; `YYYY-MM-DD` is local midnight |
 | I13 | Proxy hardening (M2) | | In review | end-to-end proxy tests over real HTTP (clients, conditions, expressions, templates), replayed concurrently under `-race`; `ReverseProxy.BufferPool` (37 KB → 4.2 KB per passthrough request); `PROXY_UPSTREAM_TIMEOUT` also on the TLS handshake; 1 MB header limits both ways (`431`; `502` with `response_headers_too_large`); framing and hop-by-hop headers rejected in scenarios and dropped from stored ones (`httpx.ReservedResponseHeader`); `dev/m2-check.sh` for the §12 rows; after review: the session cookie is never forwarded upstream nor set by a proxy response, and security proposals P1–P3 in §9.7 |
-| I14 | OpenAPI and swagger | | Planned | |
+| I14 | OpenAPI and swagger | #63 | In progress | hand-written `openapi/openapi.json` (29 operations); `/swagger` loads swagger-ui-dist 5.36.0 from jsDelivr with SRI, CSP adds only those files and the inline script's hash; route-coverage test via `api.Mux` recorder and `api.RegisterHealth`; "Try it out" verified in Chromium with a session from `POST /api/auth/login` |
 | I15 | Legacy import | | Planned | |
 | I16 | Hardening and polish | | Planned | |
 | I17 | Packaging and cutover (M3) | | Planned | |
