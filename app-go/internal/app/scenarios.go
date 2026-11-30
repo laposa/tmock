@@ -340,11 +340,9 @@ func conditionError(raw, trimmed string, err error) error {
 	return expr.ErrorAt(raw, lead+e.Offset, e.Msg)
 }
 
-// headersProblem checks response headers: every name must be a valid HTTP header name
-// and not one that tmock sets itself (Content-Length, Transfer-Encoding and the
-// hop-by-hop headers, httpx.ReservedResponseHeader), no two names may differ only in case (HTTP header names are case-insensitive, so the
-// proxy could not tell them apart), and no value may contain a line break. It returns
-// the first problem, in name order, or "".
+// headersProblem checks response headers: each one with HeaderProblem, and no two names
+// may differ only in case (HTTP header names are case-insensitive, so the proxy could not
+// tell them apart). It returns the first problem, in name order, or "".
 func headersProblem(h map[string]*string) string {
 	names := make([]string, 0, len(h))
 	for n := range h {
@@ -353,22 +351,33 @@ func headersProblem(h map[string]*string) string {
 	sort.Strings(names)
 	seen := map[string]string{}
 	for _, n := range names {
-		switch {
-		case n == "":
-			return "every header needs a name"
-		case !isHeaderName(n):
-			return fmt.Sprintf("%q is not a valid header name", n)
-		case httpx.ReservedResponseHeader(n):
-			return fmt.Sprintf("%q is set by tmock and cannot be part of a scenario", n)
+		if msg := HeaderProblem(n, h[n]); msg != "" {
+			return msg
 		}
 		canon := http.CanonicalHeaderKey(n)
 		if prev, ok := seen[canon]; ok {
 			return fmt.Sprintf("%q and %q are the same header", prev, n)
 		}
 		seen[canon] = n
-		if val := h[n]; val != nil && strings.ContainsAny(*val, "\r\n\x00") {
-			return fmt.Sprintf("the value of %q must not contain line breaks", n)
-		}
+	}
+	return ""
+}
+
+// HeaderProblem checks one response header of a scenario: the name must be a valid HTTP
+// header name and not one that tmock sets itself (Content-Length, Transfer-Encoding and
+// the hop-by-hop headers, httpx.ReservedResponseHeader), and the value must not contain a
+// line break. It returns the problem, or "". The legacy import uses it to drop single
+// headers (spec §13.1).
+func HeaderProblem(name string, value *string) string {
+	switch {
+	case name == "":
+		return "every header needs a name"
+	case !isHeaderName(name):
+		return fmt.Sprintf("%q is not a valid header name", name)
+	case httpx.ReservedResponseHeader(name):
+		return fmt.Sprintf("%q is set by tmock and cannot be part of a scenario", name)
+	case value != nil && strings.ContainsAny(*value, "\r\n\x00"):
+		return fmt.Sprintf("the value of %q must not contain line breaks", name)
 	}
 	return ""
 }

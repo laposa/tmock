@@ -37,6 +37,9 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"--help"}, 0, "Usage: tmock", ""},
 		{[]string{"bogus"}, 2, "", `unknown command "bogus"`},
 		{[]string{"serve", "extra"}, 2, "", "serve takes no arguments"},
+		{[]string{"import-legacy"}, 2, "", "--legacy-dsn (or LEGACY_DATABASE_URL) is required"},
+		{[]string{"import-legacy", "--legacy-dsn", "postgres://x/y", "extra"}, 2, "", `unexpected argument "extra"`},
+		{[]string{"import-legacy", "--bogus"}, 2, "", "flag provided but not defined: -bogus"},
 	}
 	for _, tc := range cases {
 		var out, errOut bytes.Buffer
@@ -416,4 +419,67 @@ func (s *stopOnStart) Write(p []byte) (int, error) {
 		s.cancel()
 	}
 	return s.syncBuffer.Write(p)
+}
+
+func TestParseImportArgs(t *testing.T) {
+	o, err := parseImportArgs([]string{"--dry-run", "--legacy-dsn", "postgres://a/b"}, envOf(map[string]string{legacyDSNEnv: "postgres://env/db"}))
+	if err != nil || o.legacyDSN != "postgres://a/b" || !o.dryRun {
+		t.Errorf("flags: %+v, %v", o, err)
+	}
+	o, err = parseImportArgs(nil, envOf(map[string]string{legacyDSNEnv: "postgres://env/db"}))
+	if err != nil || o.legacyDSN != "postgres://env/db" || o.dryRun {
+		t.Errorf("env: %+v, %v", o, err)
+	}
+}
+
+// Verify items (spec §15.3 I15): import-legacy end to end; --dry-run writes nothing, a
+// second run refuses. Legacy and target tables share the test schema.
+func TestRunImportLegacy(t *testing.T) {
+	t.Parallel()
+	env := dbEnv(t)
+	env[legacyDSNEnv] = env["DATABASE_URL"]
+	ctx := context.Background()
+	if code, events := runJSON(t, ctx, env, "migrate"); code != 0 {
+		t.Fatalf("migrate: exit %d\n%s", code, message(events))
+	}
+	pool := dbtest.OpenDSN(t, env["DATABASE_URL"])
+	_, err := pool.Exec(`CREATE TABLE mp_services (path varchar PRIMARY KEY, upstream_url varchar NOT NULL, name varchar NOT NULL);
+		CREATE TABLE mp_scenarios (id serial PRIMARY KEY, name varchar NOT NULL, service varchar NOT NULL,
+			request_method varchar, request_path varchar, request_condition varchar, response_code smallint,
+			response_headers jsonb, response_body varchar, skip_proxy boolean NOT NULL DEFAULT false);
+		CREATE TABLE mp_clients (id serial PRIMARY KEY, name varchar NOT NULL, enabled boolean NOT NULL DEFAULT true,
+			condition jsonb, token varchar);
+		CREATE TABLE mp_clients_scenarios (client_id integer NOT NULL, scenario_id integer NOT NULL);
+		INSERT INTO mp_services VALUES ('svc', 'http://u.test', 'Svc');
+		INSERT INTO mp_scenarios (name, service, request_condition) VALUES ('s', 'svc', 't');
+		INSERT INTO mp_clients (name, condition, token) VALUES ('c', '{"ip": "10.0.0.1"}', 'tmck_secret-token');
+		INSERT INTO mp_clients_scenarios VALUES (1, 1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	importRun := func(args ...string) (int, string) {
+		var out bytes.Buffer
+		code := run(ctx, append([]string{"import-legacy"}, args...), envOf(env), &out, io.Discard)
+		return code, out.String()
+	}
+	code, out := importRun("--dry-run")
+	if code != 0 || !strings.Contains(out, "Would import (dry run, nothing written): 1 services, 1 scenarios, 1 clients, 1 assignments") ||
+		!strings.Contains(out, `scenario 1: the request condition "t" does not parse`) {
+		t.Fatalf("dry run: exit %d\n%s", code, out)
+	}
+	var n int
+	_ = pool.QueryRow(`SELECT count(*) FROM services`).Scan(&n)
+	if n != 0 {
+		t.Fatal("the dry run wrote")
+	}
+	if code, out := importRun(); code != 0 || !strings.Contains(out, "Imported: 1 services") {
+		t.Fatalf("import: exit %d\n%s", code, out)
+	}
+	if strings.Contains(out, "tmck_secret-token") {
+		t.Error("the token was printed")
+	}
+	if code, out := importRun(); code != 1 || !strings.Contains(out, "nothing imported: the database already has") {
+		t.Errorf("second run: exit %d\n%s", code, out)
+	}
 }

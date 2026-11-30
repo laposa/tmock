@@ -223,7 +223,7 @@ func (a *App) GenerateClientToken(ctx context.Context, actor Actor, id int64) (T
 	raw := make([]byte, tokenBytes)
 	_, _ = rand.Read(raw) // never fails (crypto/rand)
 	token := TokenPrefix + base64.RawURLEncoding.EncodeToString(raw)
-	name, err := a.clients.SetTokenHash(ctx, id, tokenHash(token))
+	name, err := a.clients.SetTokenHash(ctx, id, TokenHash(token))
 	if err != nil {
 		return Token{}, StoreError(err, clientNotFound(id), nil)
 	}
@@ -244,17 +244,17 @@ func (a *App) RevokeClientToken(ctx context.Context, actor Actor, id int64) erro
 // ClientByToken returns the id of the client that token belongs to, or Unauthorized
 // (spec §6.3).
 func (a *App) ClientByToken(ctx context.Context, token string) (int64, error) {
-	id, err := a.clients.FindByTokenHash(ctx, tokenHash(token))
+	id, err := a.clients.FindByTokenHash(ctx, TokenHash(token))
 	if err != nil {
 		return 0, StoreError(err, Unauthorized("Unknown client token"), nil)
 	}
 	return id, nil
 }
 
-// tokenHash is what is stored of a token: its SHA-256 (spec §5.1). Tokens are long and
+// TokenHash is what is stored of a token: its SHA-256 (spec §5.1). Tokens are long and
 // random, so a plain hash is enough; it also keeps tokens imported from the legacy
 // database working (spec §13.1).
-func tokenHash(token string) []byte {
+func TokenHash(token string) []byte {
 	sum := sha256.Sum256([]byte(token))
 	return sum[:]
 }

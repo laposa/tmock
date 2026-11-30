@@ -1,0 +1,40 @@
+Legacy import
+  Read: 5 services, 16 scenarios, 11 clients, 4 assignments
+  Imported: 3 services, 12 scenarios, 11 clients, 2 assignments
+
+Issues (35):
+  service bad/path: not imported, with its scenarios: path may contain only letters, digits, '.', '_' and '-'
+  service badurl: not imported, with its scenarios: upstreamUrl must be an absolute http or https URL
+  service noname: the name "" is not 1–255 characters; the path is used as the name
+  service  spaced : the path had white space around it; imported as "spaced"
+  scenario 2: response header dropped: every header needs a name
+  scenario 2: response header dropped: "Content-Length" is set by tmock and cannot be part of a scenario
+  scenario 2: the value of header "X-Num" is not a string; imported as 5
+  scenario 2: response header "x-a" dropped: "X-A" is the same header
+  scenario 3: the request condition "$request.body ==" does not parse (column 17: expected a value but found end of condition); imported without a request condition
+  scenario 6: the response body template does not parse (line 1, column 31: expected a value but found nothing); imported as it is
+  scenario 7: skipProxy is set but there is no response body; imported with skipProxy off
+  scenario 8: not imported: the request method "FETCH" is not one of GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS
+  scenario 9: the response code 999 is not 100–599; imported without a response code
+  scenario 11: service "ok" already has a scenario named "dup"; imported as "dup (legacy 11)"
+  scenario 12: the response headers are not a JSON object; imported without response headers
+  scenario 14: not imported: its service "bad/path" is not imported
+  scenario 15: not imported: its service "badurl" is not imported
+  scenario 16: not imported: the name "   " is not 1–255 characters
+  client 2: condition: the root node has 2 predicates (ip, headerMatch); the legacy app used only ip, tmock requires all of them (and)
+  client 2: imported disabled, because its condition had to be changed
+  client 3: condition: the root node has no predicate; dropped (the legacy app let it match every request)
+  client 3: imported disabled, because its condition had to be changed
+  client 4: condition: or[0].headerRegex.value is not a valid regular expression: invalid named capture: `(?<=a)b`; dropped
+  client 4: imported disabled, because its condition had to be changed
+  client 5: condition: and[0].ip must be an IPv4 or IPv6 address; dropped
+  client 5: condition: and[1].cidr must be a CIDR prefix, such as 10.0.0.0/8 or 2001:db8::/32; dropped
+  client 5: condition: and has no condition left; dropped
+  client 7: has the same token as client 1; imported without a token
+  client 8: the name "" is not 1–255 characters; imported as "Legacy client 8"
+  client 9: condition: the root node: unknown field "foo" ignored
+  client 9: imported disabled, because its condition had to be changed
+  client 10: imported disabled: it has no condition, and a client needs one to be enabled
+  client 11: a client named "plain" already exists; imported as "plain (legacy 11)"
+  assignment 1/8: not imported: scenario 8 of client 1 is not imported
+  assignment 2/14: not imported: scenario 14 of client 2 is not imported

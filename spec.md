@@ -1821,6 +1821,48 @@ tmock import-legacy --legacy-dsn postgres://user:pass@host/db [--dry-run]
 - `--dry-run` prints the report without writing anything.
 - Users (`mp_users`) and `mp_options` are **not** imported.
 
+Found in I15:
+
+- **Legacy condition semantics.** The legacy app (`api/src/common/utils/helpers.ts`) used only
+  the *first* predicate present in a node, in the order `and`, `or`, `ip`, `cidr`,
+  `headerMatch`, `headerRegex`, and ignored the rest; a predicate counted as present when its
+  value was truthy in JavaScript (so `""` is absent), and `ip` was trimmed. A node with no
+  predicate matched every request. The import keeps the rules above (several predicates →
+  an `and`, none → dropped), which are stricter than the legacy behaviour, and reports both
+  cases. A client is imported **disabled whenever its condition had to change** (a split, a
+  dropped node or predicate, an unknown field), not only for invalid predicates, and also
+  when it was enabled with an empty condition. An `and`/`or` left without children by a
+  drop is dropped too; an empty list written as such (`{"and": []}`) is kept.
+- **More cases, all reported and not fatal:** a service with an invalid path or upstream URL
+  is left out with its scenarios (neither can be repaired without changing what the service
+  is); a missing service name becomes the path; a scenario with no name or an unknown method
+  is left out; a response code outside 100–599 becomes `NULL`; response headers that tmock
+  refuses (no name, not a token, reserved §6.4, a line break in the value, a second spelling
+  of a name) are dropped one by one, a non-string value becomes its JSON text, and headers
+  that are not a JSON object are dropped; `skipProxy` without a body is reported too;
+  duplicate scenario names within a service and duplicate client names get
+  ` (legacy <id>)`; a token shared by two clients stays with the first; an empty token is
+  none; assignments to rows left out are dropped. Templates that do not parse are imported
+  as written, as above; the catalog keeps such a scenario and sends its body unrendered,
+  with a warning (§8.1).
+- The legacy tables are read in one `REPEATABLE READ READ ONLY` transaction, so they are one
+  snapshot even while the legacy app runs. The write locks `services`, `scenarios`,
+  `clients` and `client_scenarios` (`EXCLUSIVE`) before the emptiness check. Users in the
+  target do not count, so `tmock seed` can run first. The validation is the REST API's
+  (`app.CheckService`, `app.HeaderProblem`, `condition.Validate`, `expr.Parse`,
+  `liquid.ParseBody`); the SQL is `store.Importer`. A running server sees the import after
+  `CACHE_TTL` (the command cannot invalidate its catalog).
+- The DSN may also come from `LEGACY_DATABASE_URL`, so the password stays out of the shell
+  history and the process list. The report is printed on stdout after the log lines; every
+  issue is also logged (`tmock.import.issue`). The legacy tokens never appear in either.
+- The production copy of 30 Nov 2026 (14 services, 92 scenarios, 13 clients, 5 assignments,
+  one token) imports with two issues: a response header with an empty name (dropped) and the
+  request condition `t` (not an expression; dropped). The legacy token works with the
+  client-token `PATCH`.
+- `api/database/test-seed.sql` has unescaped quotes in the `liquidjs` scenario
+  (`{{ 'now' | …`), so PostgreSQL rejects that row; the test copy in
+  `internal/legacyimport/testdata` fixes it, along with the `mp_v2_` prefix.
+
 ### 13.2 Image and CI
 
 `app-go/Dockerfile`, build context = repository root:
@@ -2309,6 +2351,6 @@ Update this table as issues are created and closed.
 | I12 | Liquid template subset | | In review | `internal/liquid` (tokenizer with whitespace control, raw and nested comments; parser with line and column; renderer bounded by steps, bytes and depth; fuzzed); positions in the body as stored, marker included; a failed render sends the body as stored and logs `tmock.template.render_failed`; templates parsed once per catalog build, a stored broken one keeps its scenario and takes the fallback; rendered when the response is written; `time/tzdata` in `internal/liquid`, tested with `TZ=Europe/Dublin` in a child process; `YYYY-MM-DD` is local midnight |
 | I13 | Proxy hardening (M2) | | In review | end-to-end proxy tests over real HTTP (clients, conditions, expressions, templates), replayed concurrently under `-race`; `ReverseProxy.BufferPool` (37 KB → 4.2 KB per passthrough request); `PROXY_UPSTREAM_TIMEOUT` also on the TLS handshake; 1 MB header limits both ways (`431`; `502` with `response_headers_too_large`); framing and hop-by-hop headers rejected in scenarios and dropped from stored ones (`httpx.ReservedResponseHeader`); `dev/m2-check.sh` for the §12 rows; after review: the session cookie is never forwarded upstream nor set by a proxy response, and security proposals P1–P3 in §9.7 |
 | I14 | OpenAPI and swagger | #63 | In progress | hand-written `openapi/openapi.json` (29 operations); `/swagger` loads swagger-ui-dist 5.36.0 from jsDelivr with SRI, CSP adds only those files and the inline script's hash; route-coverage test via `api.Mux` recorder and `api.RegisterHealth`; "Try it out" verified in Chromium with a session from `POST /api/auth/login` |
-| I15 | Legacy import | | Planned | |
+| I15 | Legacy import | #64 | In progress | `tmock import-legacy` (`--legacy-dsn` or `LEGACY_DATABASE_URL`, `--dry-run`); `internal/legacyimport` (read in one read-only snapshot, convert with the API's validators, report) and `store.Importer` (one transaction, tables locked, refuses a non-empty target); legacy condition semantics (first predicate only) recorded in §13.1; production copy: 2 issues; legacy token verified with the client-token `PATCH` |
 | I16 | Hardening and polish | | Planned | |
 | I17 | Packaging and cutover (M3) | | Planned | |
