@@ -21,6 +21,7 @@ import (
 	"github.com/laposa/tmock/app-go/internal/expr"
 	"github.com/laposa/tmock/app-go/internal/httpx"
 	"github.com/laposa/tmock/app-go/internal/liquid"
+	"github.com/laposa/tmock/app-go/internal/logx"
 	"github.com/laposa/tmock/app-go/internal/store"
 )
 
@@ -105,7 +106,7 @@ func Build(data store.CatalogData, overrides map[string]string, logger *slog.Log
 		}
 		u, err := url.Parse(raw)
 		if err != nil || u.Host == "" {
-			logger.Warn(fmt.Sprintf("catalog: service %q left out: upstream URL %q is not an absolute URL", s.Path, raw))
+			logger.Warn(fmt.Sprintf("catalog: service %q left out: upstream URL %q is not an absolute URL", s.Path, logx.RedactURL(raw)))
 			continue
 		}
 		svc := &Service{ID: s.ID, Path: s.Path, Name: s.Name, UpstreamURL: raw, Upstream: u,

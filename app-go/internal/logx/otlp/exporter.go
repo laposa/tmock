@@ -306,7 +306,7 @@ func (e *Exporter) checkPartialSuccess(data []byte) {
 	e.diag.LogAttrs(context.Background(), slog.LevelWarn, "OTLP collector rejected some log records: "+res.PartialSuccess.ErrorMessage,
 		slog.String(logx.AttrEventName, logx.EventOTLPPartialSuccess),
 		slog.Int64(logx.AttrOTLPRejectedRecords, int64(res.PartialSuccess.RejectedLogRecords)),
-		slog.String(logx.AttrOTLPEndpoint, e.opts.Endpoint),
+		slog.String(logx.AttrOTLPEndpoint, logx.RedactURL(e.opts.Endpoint)),
 	)
 }
 
@@ -315,7 +315,7 @@ func (e *Exporter) fail(records int, err error) {
 	e.diag.LogAttrs(context.Background(), slog.LevelWarn, "OTLP log export failed, records dropped: "+err.Error(),
 		slog.String(logx.AttrEventName, logx.EventOTLPExportFailed),
 		slog.Int(logx.AttrOTLPRecords, records),
-		slog.String(logx.AttrOTLPEndpoint, e.opts.Endpoint),
+		slog.String(logx.AttrOTLPEndpoint, logx.RedactURL(e.opts.Endpoint)),
 	)
 }
 

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/laposa/tmock/app-go/internal/api"
 	"github.com/laposa/tmock/app-go/internal/httpx"
@@ -33,12 +34,22 @@ type Options struct {
 	Logger *slog.Logger
 	// Production adds HSTS and upgrade-insecure-requests (spec §9.4).
 	Production bool
+	// BodyReadTimeout bounds how long a dashboard or REST request may take to send its
+	// body; 0 means DefaultBodyReadTimeout. The proxy has no such limit.
+	BodyReadTimeout time.Duration
 }
+
+// DefaultBodyReadTimeout is the time a non-proxy request gets to send its body. The
+// server has no ReadTimeout, so that proxy uploads can stream; without this, a client
+// sending a body one byte at a time would hold a connection forever, without logging in
+// (review after I17). Bodies here are at most 10 MB of forms or JSON.
+const DefaultBodyReadTimeout = 30 * time.Second
 
 // New returns the handler for the whole application:
 //
 //	/api/proxy/*    → trace context → panic recovery → proxy (which logs its own requests)
-//	everything else → request log → panic recovery → security headers → cross-origin protection → routes
+//	everything else → request log → panic recovery → body read deadline → security headers →
+//	                  cross-origin protection → routes
 //
 // The request log is outside the recovery, so it also records panics. Proxy requests are
 // not in the request log: the proxy logs each one as tmock.proxy.request (spec §9.6).
@@ -66,7 +77,11 @@ func New(opts Options) http.Handler {
 	}
 	protected := httpx.SecurityHeaders(opts.Production, httpx.CrossOrigin(mux))
 
-	logged := logx.RequestLog(logger, httpx.Recover(logger, protected))
+	bodyTimeout := opts.BodyReadTimeout
+	if bodyTimeout == 0 {
+		bodyTimeout = DefaultBodyReadTimeout
+	}
+	logged := logx.RequestLog(logger, httpx.Recover(logger, httpx.BodyReadDeadline(bodyTimeout, protected)))
 	if opts.Proxy == nil {
 		return logged
 	}

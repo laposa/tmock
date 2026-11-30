@@ -50,7 +50,8 @@ func setupLogging(cfg config.Config, stdout io.Writer) logging {
 	l.logger = slog.New(logx.NewHandler(cfg.LogLevel, console, export))
 
 	if cfg.OTLP.Enabled {
-		l.logger.Info("exporting logs over OTLP to "+cfg.OTLP.Endpoint, slog.String(logx.AttrOTLPEndpoint, cfg.OTLP.Endpoint))
+		endpoint := logx.RedactURL(cfg.OTLP.Endpoint)
+		l.logger.Info("exporting logs over OTLP to "+endpoint, slog.String(logx.AttrOTLPEndpoint, endpoint))
 	}
 	if cfg.SessionSecretGenerated {
 		l.logger.Info("SESSION_SECRET is not set; using a random secret, so sessions will not survive a restart")

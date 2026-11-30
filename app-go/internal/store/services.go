@@ -71,6 +71,34 @@ func (r *Services) Update(ctx context.Context, path string, f ServiceFields) (Se
 		path, f.Path, f.Name, f.UpstreamURL))
 }
 
+// Modify changes the service with path from what it is now: in one transaction, it
+// reads the row with FOR UPDATE, passes it to fn, and writes the fields fn returns, so
+// that updates of one service at the same time do not lose each other's changes (review
+// after I17). An error from fn is returned as it is, and nothing is written; otherwise
+// the errors are those of Update.
+func (r *Services) Modify(ctx context.Context, path string, fn func(cur Service) (ServiceFields, error)) (Service, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Service{}, db.MapError(err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	cur, err := scanService(tx.QueryRowContext(ctx, `SELECT `+serviceColumns+` FROM services WHERE path = $1 FOR UPDATE`, path))
+	if err != nil {
+		return Service{}, err
+	}
+	f, err := fn(cur)
+	if err != nil {
+		return Service{}, err
+	}
+	s, err := scanService(tx.QueryRowContext(ctx,
+		`UPDATE services SET path = $2, name = $3, upstream_url = $4 WHERE id = $1 RETURNING `+serviceColumns,
+		cur.ID, f.Path, f.Name, f.UpstreamURL))
+	if err != nil {
+		return Service{}, err
+	}
+	return s, db.MapError(tx.Commit())
+}
+
 // Delete removes the service with path, and through the cascade its scenarios and their
 // client assignments. It returns the deleted row, or ErrNotFound.
 func (r *Services) Delete(ctx context.Context, path string) (Service, error) {

@@ -3,8 +3,10 @@ package app_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/laposa/tmock/app-go/internal/app"
@@ -179,5 +181,38 @@ func TestServiceChangedEvent(t *testing.T) {
 	}
 	if id := e.Attrs[logx.AttrEntityID]; id == "" || id == "0" {
 		t.Errorf("entity id %q", id)
+	}
+}
+
+// Review after I17: a rename and an upstream change of one service sent at the same time
+// both stay.
+func TestUpdateServiceConcurrent(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newApp(t)
+	ctx := context.Background()
+	if _, err := a.CreateService(ctx, ann, app.ServiceInput{Path: "svc", Name: "Svc", UpstreamURL: "http://u.test"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		name, up := fmt.Sprintf("Svc %d", i), fmt.Sprintf("http://u%d.test", i)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, err := a.UpdateService(ctx, ann, "svc", app.ServicePatch{Name: httpx.Some(name)}); err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := a.UpdateService(ctx, ann, "svc", app.ServicePatch{UpstreamURL: httpx.Some(up)}); err != nil {
+				t.Error(err)
+			}
+		}()
+		wg.Wait()
+		got, _ := a.GetService(ctx, "svc")
+		if got.Name != name || got.UpstreamURL != up {
+			t.Fatalf("round %d: %+v; an update was lost", i, got)
+		}
 	}
 }

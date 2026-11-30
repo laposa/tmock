@@ -3,11 +3,15 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/laposa/tmock/app-go/internal/httpx"
 	"github.com/laposa/tmock/app-go/internal/logx"
@@ -258,5 +262,62 @@ func TestSwaggerRoutes(t *testing.T) {
 				t.Errorf("%s: security headers missing: %v", tc.path, rec.Header())
 			}
 		}
+	}
+}
+
+// Review after I17: a dashboard or REST request that sends its body too slowly is cut
+// off at the deadline; a proxy upload is not, and GET requests are not limited.
+func TestBodyReadDeadline(t *testing.T) {
+	type result struct {
+		n   int
+		err error
+	}
+	uiRead := make(chan result, 1)
+	ui := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		uiRead <- result{len(b), err}
+	})
+	proxyRead := make(chan result, 1)
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		proxyRead <- result{len(b), err}
+	})
+	srv := httptest.NewServer(New(Options{UI: ui, Proxy: proxy, Logger: slog.New(slog.DiscardHandler), BodyReadTimeout: 300 * time.Millisecond}))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	// Sends the headers and half a body, waits, then the rest.
+	// Runs in its own goroutine: t.Error, not t.Fatal.
+	slowPost := func(path string, pause time.Duration) {
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n12345", path)
+		time.Sleep(pause)
+		_, _ = conn.Write([]byte("67890"))
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	go slowPost("/login", time.Second)
+	select {
+	case r := <-uiRead:
+		if r.err == nil || r.n == 10 {
+			t.Errorf("slow body to the UI: read %d bytes, err %v; want a timeout", r.n, r.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the slow body was not cut off")
+	}
+
+	go slowPost("/api/proxy/svc/upload", time.Second)
+	select {
+	case r := <-proxyRead:
+		if r.err != nil || r.n != 10 {
+			t.Errorf("slow upload through the proxy: read %d bytes, err %v; want all 10", r.n, r.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the proxy upload did not arrive")
 	}
 }

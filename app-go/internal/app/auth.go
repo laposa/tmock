@@ -54,7 +54,7 @@ func (a *App) Login(ctx context.Context, in Credentials, clientAddr string) (Use
 		return User{}, a.loginFailed(ctx, clientAddr)
 	}
 	if rehash {
-		a.rehash(ctx, u.ID, in.Password)
+		a.rehash(ctx, u.ID, u.PasswordHash, in.Password)
 	}
 	return UserFromStore(u), nil
 }
@@ -67,12 +67,15 @@ func (a *App) loginFailed(ctx context.Context, clientAddr string) error {
 	return Unauthorized(LoginFailedMessage)
 }
 
-// rehash stores a hash with the current parameters. A failure is logged and otherwise
-// ignored: the old hash still works, and the next login tries again.
-func (a *App) rehash(ctx context.Context, userID int64, pw string) {
+// rehash stores a hash of pw with the current parameters in place of old, the hash pw
+// was just checked against. If the password changed meanwhile (an admin's reset during
+// the slow hashing), the stored hash is no longer old and is left alone: writing a hash of
+// the old password would undo the change. A failure is logged and otherwise ignored: the
+// old hash still works, and the next login tries again.
+func (a *App) rehash(ctx context.Context, userID int64, old, pw string) {
 	hash, err := a.hasher.Hash(pw)
 	if err == nil {
-		err = a.users.SetPasswordHash(ctx, userID, hash)
+		_, err = a.users.ReplacePasswordHash(ctx, userID, old, hash)
 	}
 	if err != nil {
 		a.logger.LogAttrs(ctx, slog.LevelWarn, "re-hashing the password failed: "+err.Error(),

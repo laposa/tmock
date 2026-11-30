@@ -4,7 +4,7 @@ The Go rewrite of Tmock: REST API, proxy/mock engine and server-rendered dashboa
 module and one binary. The legacy Node app lives in `../api` and `../app` until cutover.
 
 - **Why and what:** [../intent.md](../intent.md) and [../spec.md](../spec.md).
-- **Status:** iteration **I16** (hardening and polish). You can log in and manage services, scenarios,
+- **Status:** iteration **I17** (packaging, e2e smoke test and cutover guide; milestone M3). You can log in and manage services, scenarios,
   clients (with the condition builder, scenario assignments and client tokens), and, as an
   admin, user accounts; every user can edit their own account. The REST API has login,
   logout, `me` and CRUD on `/api/service`, `/api/scenario`, `/api/client` (with client tokens)
@@ -81,7 +81,7 @@ All commands run in `app-go/`. `make help` lists every target.
 cp .env.example .env   # once; it points at the database below and sets ADMIN_*
 make db-up     # PostgreSQL 17 on localhost:5432, user/password/database "tmock"
 make check     # gofmt check + go vet + go test (DB tests are skipped)
-make test-db   # all tests, including the DB integration tests, against make db-up
+make test-db   # all tests, including the DB integration tests and the e2e smoke test, against make db-up
 make run       # migrate, seed and serve on http://localhost:3000 (set PORT to change)
 make dev       # the same, with live reload of static/: CSS changes apply in place, JS reloads the page
 make otel-up   # optional: OpenTelemetry Collector on localhost:4318 (make otel-logs to watch)
@@ -355,6 +355,10 @@ Invalid values stop start-up with a list of every problem found. Booleans accept
 | `SERVICES_API_KEY` | — | Sent as `Apikey` with every upstream request (spec §9.7 P1 discusses limiting it) |
 | `SERVICES_UPSTREAM_OVERRIDES` | — | `path::url,path::url`: upstream URLs that replace the stored ones |
 
+An upstream URL may carry credentials (`https://user:pass@api.example.com`): the proxy sends
+them as Basic auth unless the client sent an `Authorization` header of its own, and logs
+show them masked.
+
 **Logging and OpenTelemetry** (spec §2.4)
 
 | Variable | Default | Meaning |
@@ -376,6 +380,162 @@ Invalid values stop start-up with a list of every problem found. Booleans accept
 | Variable | Default | Meaning |
 |---|---|---|
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `Admin`, —, — | Created when there are no users; email and password are required then |
+
+## Deployment and migration
+
+For whoever deploys tmock and moves a team over from the legacy app (spec §13). Read
+**Configuration** above for every variable.
+
+### The image
+
+`app-go/Dockerfile` builds a ~25 MB image on Docker Hardened Images: a static binary on
+`dhi.io/static` (no shell, no package manager; CA certificates and tzdata included),
+running as the unprivileged user 65532. Build it from the repository root; pulling the
+base images needs a Docker Hub account:
+
+```bash
+docker login dhi.io
+docker build -f app-go/Dockerfile -t tmock-go .     # or: make docker (in app-go/)
+```
+
+CI (`.github/workflows/build-go.yaml`) runs the tests and builds the image on every pull
+request and push to `master` that touches `app-go/`; it does not publish images yet.
+
+### Running it
+
+```bash
+docker run -d --name tmock -p 3000:3000 \
+  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e TMOCK_ENV=production \
+  -e SESSION_SECRET="$(openssl rand -base64 48)" \
+  -e DATABASE_URL='postgres://tmock:…@db:5432/tmock?sslmode=require' \
+  -e TZ=Europe/Dublin \
+  tmock-go
+```
+
+- **Production needs** `TMOCK_ENV=production` (secure cookies, HSTS) and a fixed
+  `SESSION_SECRET` of at least 32 characters, the same on every replica; without a fixed
+  one, sessions end at every restart. Keep the secret in your secret store, not in the
+  image.
+- **TLS** is terminated in front of tmock (a load balancer or reverse proxy). That proxy must
+  **set or overwrite** `X-Real-IP` or `X-Forwarded-For` (or Cloudflare's
+  `CF-Connecting-IP`): tmock trusts them as sent, to know which client a request comes
+  from (spec §7.3). If a client could send its own, it could pose as another client's IP.
+- **Health:** `GET /status` (also `/api/status`) answers `200 {"status":"ok"}`; use it for
+  liveness and readiness probes. The image has no shell or HTTP client, so there is no
+  Docker `HEALTHCHECK`.
+- **Shutdown:** on SIGTERM tmock stops accepting connections and waits up to 20 s for open
+  requests, under Kubernetes' default 30 s grace period.
+- **The filesystem** can be read-only (`--read-only`): tmock writes nothing to disk.
+- **Time zone:** set `TZ` for the `date` filter of templates; the image has the zone data.
+
+### Migrations and the first admin
+
+`serve` refuses to start while migrations are pending. Either run them as a one-off job or
+init container before the new version starts:
+
+```bash
+docker run --rm -e DATABASE_URL=… tmock-go migrate    # safe to run concurrently
+```
+
+or set `MIGRATE_ON_START=true` (simplest with a single replica). The first admin comes
+from `tmock seed`, which does nothing once there are users:
+
+```bash
+docker run --rm -e DATABASE_URL=… -e ADMIN_EMAIL=you@example.com -e ADMIN_PASSWORD=… tmock-go seed
+```
+
+### More than one replica
+
+Each replica keeps its own cache of services, scenarios and clients for the proxy. A change
+made through one replica is seen by the others within `CACHE_TTL` (default `10m`), so with
+more than one replica set a short TTL, for example `CACHE_TTL=5s` (spec §7.2). Sessions are
+in the database, so any replica can serve any user, as long as they share
+`SESSION_SECRET`.
+
+### Sending logs to an OpenTelemetry collector
+
+tmock logs to the console and, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, also exports
+every log record, with its named event and the request's trace id (`traceparent`), over
+OTLP/HTTP with JSON (spec §2.4):
+
+```bash
+-e OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 \
+-e OTEL_SERVICE_NAME=tmock \
+-e OTEL_RESOURCE_ATTRIBUTES=deployment.environment=production
+```
+
+A minimal collector that receives them and forwards them on (replace the exporter with
+your backend's; `dev/otelcol.yaml` is the local variant that prints them):
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+processors:
+  batch: {}
+exporters:
+  otlphttp:
+    endpoint: https://logs.example.com   # your log backend
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp]
+```
+
+Only `http/json` is supported. Export never slows requests down: records are batched, and
+when the collector is down they are retried for a while and then dropped, with a warning
+on the console.
+
+### Moving over from the legacy app
+
+1. **Prepare.** Create a new, empty database for tmock. Deploy the image, run `migrate`,
+   then `seed` for the first admin.
+2. **Rehearse the import** against the production legacy database, which it only reads:
+   ```bash
+   docker run --rm -e DATABASE_URL=… -e LEGACY_DATABASE_URL='postgres://…/legacy' tmock-go import-legacy --dry-run
+   ```
+   Review the report: every line is something that was not taken over as it was (a request
+   condition that does not parse, a client imported disabled because its condition had to
+   change, …). Fix what matters in the legacy app and rehearse again.
+3. **Import** for real, without `--dry-run`. It runs in one transaction and refuses a
+   database that already has services, scenarios or clients, so a failed run can simply be
+   repeated. Client tokens keep working.
+4. **Accounts.** Users are not imported: admins recreate them under Accounts.
+5. **Switch over.** Point the services under test and the test automation at tmock. Proxy
+   URLs stay the same apart from the host (`/api/proxy/<service>/…`). Automation that calls
+   the REST API needs the changes below; the API is documented at `/swagger`.
+6. **Retire** the legacy deployment and database once everyone has signed off. Then, in a
+   separate pull request, delete `api/`, `app/`, the root `Dockerfile` and `build.yaml`,
+   and move this documentation into the root `README.md`.
+
+### What users and automation owners will notice
+
+| Area | Legacy app | tmock |
+|---|---|---|
+| Accounts | Existing users and passwords | Not imported; admins recreate them |
+| Client tokens | Stored in plain text; "View" shows them any time | Stored hashed; shown once when generated. Imported tokens keep working |
+| REST responses | `{"message": …}` envelopes; `201` on login; `404` for duplicates | The resource itself; `409` for duplicates; `204` on delete. Errors are `{"status", "message", "details"}` |
+| REST auth | Session plus a CSRF token from `/api/auth/csrf-token` | Session only, no CSRF token; or `X-Client-Token` for a client |
+| Removed endpoints | `PUT` upserts, `GET /api/client/active`, the two `clear-cache` endpoints, `/api/auth/csrf-token` | Use `GET` then `POST`/`PATCH`; the cache is cleared automatically |
+| Renamed endpoint | `POST /api/client/deactivate/all` | `POST /api/client/disable-all` |
+| Request conditions | JavaScript | A small, safe expression language; ones that do not parse are reported by the import |
+| Client conditions | IPv4-only CIDR; JavaScript regex | IPv4 and IPv6; RE2 regex syntax |
+| Templates | Output cached for up to 10 minutes by accident | Rendered on every request |
+| Cache | Not refreshed after a service change | Refreshed after every change |
+| Scenario order | Undefined | By name: the first match wins |
+| Path matching | The whole rest of the URL, query string included | The path only, without the query string or leading/trailing `/`, case-insensitive |
+| `x-tmock-*` headers | Missing on skip-proxy responses | Always present |
+| Scenario headers | Any header | `Content-Length`, `Transfer-Encoding`, `Trailer` and hop-by-hop headers are refused |
+| `PROXY_REMOVE_FORWARDED_HEADERS` | Any value, even `false`, turned it on | `true`/`false` as written |
+| Configuration | `NODE_ENV` | `TMOCK_ENV` |
+| Body editor | Syntax highlighting | Plain text area with "Format JSON" |
+| Proxy CORS | On every route | Proxy only, with an optional allow-list |
+| Logs | Plain console lines | Console lines plus named, structured events; optional export to OpenTelemetry |
 
 ## Writing handlers
 
@@ -483,6 +643,8 @@ cmd/echo-upstream/    dev tool: a fake upstream that echoes each request as JSON
 dev/vendorjs/         `make vendor-js`: re-downloads and verifies vendored JavaScript
 dev/otelcol.yaml      collector config for `make otel-up`
 dev/m2-check.sh       the M2 check: every proxy row of spec §12 against a running tmock
+e2e/                  end-to-end smoke test: builds the binary and runs migrate, seed and serve
+                      against the test DB, with a fake upstream and OTLP collector (make test-db)
 internal/api/         REST handlers (health check, login, logout, me, services, scenarios,
                       clients and the token-or-user guard)
 internal/app/         use cases shared by the REST API and the UI; app.Error (spec §2.1, §6.2)

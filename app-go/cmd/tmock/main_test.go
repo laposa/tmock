@@ -354,6 +354,15 @@ func TestRunMigrateAndSeed(t *testing.T) {
 		t.Errorf("seed without ADMIN_*: exit %d\n%s", code, message(events))
 	}
 
+	// The rules of the Accounts page: no 1-character password, no address without a domain.
+	env["ADMIN_EMAIL"] = "root@"
+	env["ADMIN_PASSWORD"] = "a"
+	code, events = runJSON(t, ctx, env, "seed")
+	if msg := message(events); code != 1 || !strings.Contains(msg, "ADMIN_EMAIL must be an email address") ||
+		!strings.Contains(msg, "ADMIN_PASSWORD must be at least 8 characters") {
+		t.Errorf("seed with weak ADMIN_*: exit %d\n%s", code, msg)
+	}
+
 	env["ADMIN_NAME"] = "Root"
 	env["ADMIN_EMAIL"] = "Root@Example.com"
 	env["ADMIN_PASSWORD"] = "correct horse"
@@ -488,5 +497,17 @@ func TestRunImportLegacy(t *testing.T) {
 	if code, out := importRun(); code != 1 || !strings.Contains(out, "nothing imported: the database already has") ||
 		!strings.Contains(out, "Would have imported (nothing written)") {
 		t.Errorf("second run: exit %d\n%s", code, out)
+	}
+}
+
+// Review after I17: credentials in the collector URL never reach the console (the
+// start-up line names the endpoint).
+func TestOTLPEndpointRedacted(t *testing.T) {
+	var out bytes.Buffer
+	run(context.Background(), []string{"migrate"}, envOf(map[string]string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT": "http://user:glc_s3cret@127.0.0.1:1",
+	}), &out, io.Discard)
+	if strings.Contains(out.String(), "glc_s3cret") || !strings.Contains(out.String(), "http://user:xxxxx@127.0.0.1:1/v1/logs") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }

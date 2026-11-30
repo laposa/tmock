@@ -99,11 +99,41 @@ func (r *Scenarios) Create(ctx context.Context, f ScenarioFields) (Scenario, err
 // is no such scenario, ErrUnique if the name is taken within the service, and
 // ErrForeignKey if the service does not exist.
 func (r *Scenarios) Update(ctx context.Context, id int64, f ScenarioFields) (Scenario, error) {
+	return r.update(ctx, r.db, id, f)
+}
+
+// Modify changes the scenario with id from what it is now: in one transaction, it reads
+// the row with FOR UPDATE, passes it to fn, and writes the fields fn returns. Updates of
+// one scenario at the same time run one after the other, so none is lost (a rename and
+// a body change sent at once both stay, review after I17). An error from fn is returned
+// as it is, and nothing is written; otherwise the errors are those of Update.
+func (r *Scenarios) Modify(ctx context.Context, id int64, fn func(cur Scenario) (ScenarioFields, error)) (Scenario, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Scenario{}, db.MapError(err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	cur, err := scanScenario(tx.QueryRowContext(ctx, `WITH sc AS (SELECT * FROM scenarios WHERE id = $1 FOR UPDATE) `+scenarioSelect, id))
+	if err != nil {
+		return Scenario{}, err
+	}
+	f, err := fn(cur)
+	if err != nil {
+		return Scenario{}, err
+	}
+	s, err := r.update(ctx, tx, id, f)
+	if err != nil {
+		return Scenario{}, err
+	}
+	return s, db.MapError(tx.Commit())
+}
+
+func (r *Scenarios) update(ctx context.Context, q querier, id int64, f ScenarioFields) (Scenario, error) {
 	headers, err := headersValue(f.ResponseHeaders)
 	if err != nil {
 		return Scenario{}, err
 	}
-	return scanScenario(r.db.QueryRowContext(ctx, `WITH sc AS (
+	return scanScenario(q.QueryRowContext(ctx, `WITH sc AS (
 		UPDATE scenarios SET service_id = $2, name = $3, request_method = $4, request_path = $5,
 			request_condition = $6, response_code = $7, response_headers = $8, response_body = $9,
 			skip_proxy = $10

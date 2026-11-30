@@ -301,6 +301,11 @@ failures do not record the email that was tried.
 A test in `internal/logx` runs a login, a token `PATCH` and a proxied request through a capturing
 handler and fails if any of these values appears in a record.
 
+Found in the review after I17: upstream URLs, `SERVICES_UPSTREAM_OVERRIDES` targets and the
+OTLP endpoint may carry credentials (`user:password@`); they are logged through
+`logx.RedactURL`, which masks the password, and a value that does not parse is not shown at
+all. Config errors about an override entry no longer quote the entry.
+
 #### 2.4.4 Trace context
 
 tmock does not create spans (tracing is in §14), but it keeps log records correlatable with the
@@ -612,6 +617,11 @@ Unique and foreign-key violations (SQLSTATE `23505`, `23503`) are mapped to type
 `internal/app` turns into `409` and `400` respectively.
 
 ---
+
+Found in the review after I17: updates of a scenario and of a service are a read-modify-write
+too, and now run as `store.Scenarios.Modify` / `store.Services.Modify`: the row is read
+`FOR UPDATE`, the patch is applied and validated, and the result written in one transaction,
+so a rename and another change sent at the same moment both stay (as for clients, I07).
 
 ## 6. REST API
 
@@ -1142,6 +1152,19 @@ response. The content-type fallback looks at the rendered body. A status without
     and 55 allocations (37 KB before). The rest is the request clone in `ReverseProxy`,
     routing and the log line; none of it stands out.
 
+Found in the review after I17:
+
+- The proxy routes `/api/proxy/{service}/{rest}` itself instead of with an `http.ServeMux`,
+  which answered every path that was not clean with a redirect. `a//b` and `a/./b` now reach
+  the upstream as sent; a `..` segment (also `%2e%2e`) is refused with `400`, since it could
+  climb out of the upstream's base path.
+- Credentials in an upstream URL (`https://user:pass@host`) are sent as
+  `Authorization: Basic`, as the legacy proxy did, unless the client sent an
+  `Authorization` of its own. They are never in the request line, and logs mask them.
+- An upgrade (WebSocket, `101`) is logged as `101` (ReverseProxy writes it to the hijacked
+  connection itself, so the recorder never saw it), and an error while copying the upgraded
+  stream is neither an upstream failure nor answered with a `502` on the hijacked connection.
+
 ### 7.8 Upstream response modification
 
 - **No scenario:** status, headers and body pass through unchanged and streamed. The response gets
@@ -1311,6 +1334,12 @@ clock, structurally, in `liquid_test.go`. Error cases give the expected message.
   "wrong password" return the same `401` message, and both paths take similar time (a dummy hash
   is computed for unknown emails).
 
+Found in the review after I17: the re-hash on login is a compare-and-swap
+(`store.Users.ReplacePasswordHash`, `… WHERE password_hash = <the hash just verified>`), so
+a password changed during the slow hashing is not overwritten with a hash of the old one.
+`tmock seed` checks `ADMIN_EMAIL` and `ADMIN_PASSWORD` by the rules of the Accounts page
+(`app.CheckFirstAdmin`: a bare email address, 8–1024 characters).
+
 ### 9.2 Sessions
 
 - Cookie `tmock_session` holds 32 random bytes, base64url-encoded. Attributes: `HttpOnly`,
@@ -1334,6 +1363,13 @@ clock, structurally, in `liquid_test.go`. Error cases give the expected message.
 - Together with `SameSite=Lax` cookies, this replaces CSRF tokens entirely: no token endpoint, no
   hidden form fields, no `X-CSRF-Token` header.
 - Rejected requests get `403`.
+
+Found in the review after I17: the server has no `ReadTimeout`, so that proxy uploads can
+stream, which let a client hold a dashboard or REST connection open forever by sending its
+body slowly, without logging in. Non-proxy requests that can carry a body (any method but
+`GET`, `HEAD`, `OPTIONS`) now get 30 s to send it (`httpx.BodyReadDeadline`,
+`server.DefaultBodyReadTimeout`); the proxy is not limited, and neither are `GET` streams
+such as the live reload.
 
 ### 9.4 Security headers
 
@@ -1990,6 +2026,13 @@ manually and on pushes to `master`, runs `go vet`, `go test` (with a PostgreSQL 
 and pushes `laposa/tmock:go-<yymmdd>.<sha>`. The existing `build.yaml` and its tags are untouched
 until the legacy app is deleted.
 
+Found in I17: approved as **test only**, without publishing. `build-go.yaml` runs on pull
+requests and pushes to `master` that touch `app-go/` (and on demand): gofmt, `go vet` and
+`go test ./...` with Go 1.27.4 against a PostgreSQL 17 service container
+(`TMOCK_TEST_DATABASE_URL` set, so the DB and e2e tests run), and in a second job builds the
+image (logging in to `dhi.io` with the existing `DOCKERHUB_*` secrets) and runs
+`tmock help` in it. Pushing images is a later step.
+
 ### 13.3 Cutover
 
 1. Create a new, empty database for the Go app. Deploy the image; run `migrate` and `seed`.
@@ -2452,4 +2495,4 @@ Update this table as issues are created and closed.
 | I14 | OpenAPI and swagger | #63 | In progress | hand-written `openapi/openapi.json` (29 operations); `/swagger` loads swagger-ui-dist 5.36.0 from jsDelivr with SRI, CSP adds only those files and the inline script's hash; route-coverage test via `api.Mux` recorder and `api.RegisterHealth`; "Try it out" verified in Chromium with a session from `POST /api/auth/login` |
 | I15 | Legacy import | #64 | In progress | `tmock import-legacy` (`--legacy-dsn` or `LEGACY_DATABASE_URL`, `--dry-run`); `internal/legacyimport` (read in one read-only snapshot, convert with the API's validators, report) and `store.Importer` (one transaction, tables locked, refuses a non-empty target); legacy condition semantics (first predicate only) recorded in §13.1; production copy: 2 issues; legacy token verified with the client-token `PATCH` |
 | I16 | Hardening and polish | #67 | In progress | keyboard: focus kept after swaps (`app.js`, `data-autofocus`, `builder.FocusAfter`), confirm dialog focuses Cancel, Escape on popovers and the Add Expression menu; toasts pause on hover/focus; WCAG AA colour tokens (axe clean, light and dark); `components.LoadingBar` and busy buttons; error toasts by status and "Correct the N highlighted fields"; empty Scenarios page points to Services; README configuration reference. Security proposals P1–P3 and the login rate limit postponed |
-| I17 | Packaging and cutover (M3) | | Planned | |
+| I17 | Packaging and cutover (M3) | #69 | In progress | image 24.5 MB (built in I15's follow-up); `app-go/e2e` smoke test (binary + test DB, UI login, service/scenario/client, assignment, proxy `x-tmock-*`, OTLP event with the request's trace id at a fake collector; ~6 s); `build-go.yaml` test-only (no push); README "Deployment and migration" (running, TLS and client-IP headers, migrations, replicas, OTel collector example, cutover steps, user-facing changes); verified in the container: migrate, seed, import, login, proxy, `TZ=Europe/Dublin` (GMT vs UTC) |

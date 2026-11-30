@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -96,26 +97,26 @@ func (a *App) UpdateService(ctx context.Context, actor Actor, path string, p Ser
 		return Service{}, Invalid(v.Details())
 	}
 
-	cur, err := a.services.Get(ctx, path)
+	// Read, merge and write with the row locked: two updates at once must not lose one.
+	var f store.ServiceFields
+	s, err := a.services.Modify(ctx, path, func(cur store.Service) (store.ServiceFields, error) {
+		f = store.ServiceFields{Path: cur.Path, Name: cur.Name, UpstreamURL: cur.UpstreamURL}
+		if s, ok := p.Path.Get(); ok {
+			f.Path = strings.TrimSpace(s)
+		}
+		if s, ok := p.Name.Get(); ok {
+			f.Name = strings.TrimSpace(s)
+		}
+		if s, ok := p.UpstreamURL.Get(); ok {
+			f.UpstreamURL = strings.TrimSpace(s)
+		}
+		return f, validateService(f)
+	})
+	var appErr *Error
+	if errors.As(err, &appErr) {
+		return Service{}, err // validation
+	}
 	if err != nil {
-		return Service{}, StoreError(err, serviceNotFound(path), nil)
-	}
-	f := store.ServiceFields{Path: cur.Path, Name: cur.Name, UpstreamURL: cur.UpstreamURL}
-	if s, ok := p.Path.Get(); ok {
-		f.Path = strings.TrimSpace(s)
-	}
-	if s, ok := p.Name.Get(); ok {
-		f.Name = strings.TrimSpace(s)
-	}
-	if s, ok := p.UpstreamURL.Get(); ok {
-		f.UpstreamURL = strings.TrimSpace(s)
-	}
-	if err := validateService(f); err != nil {
-		return Service{}, err
-	}
-	s, err := a.services.Update(ctx, path, f)
-	if err != nil {
-		// NotFound when the service was deleted or renamed since it was read.
 		return Service{}, StoreError(err, serviceNotFound(path), servicePathTaken(f.Path))
 	}
 	a.serviceChanged(ctx, actor, logx.ActionUpdate, s)

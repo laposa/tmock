@@ -248,6 +248,20 @@ func checkName(v *httpx.Validator, s string) {
 
 // checkEmail accepts a bare address ("a@example.com"), as net/mail parses it, of at most
 // 254 characters.
+// CheckFirstAdmin validates the email and password that `tmock seed` creates the first
+// admin with, by the rules of a user created in the app (spec §6.4), so that seed cannot
+// make an account the Accounts page would refuse. It returns the problems by field
+// ("email", "password"), or nil.
+func CheckFirstAdmin(email, password string) map[string]string {
+	var v httpx.Validator
+	checkEmail(&v, email)
+	checkPassword(&v, "password", password)
+	if v.OK() {
+		return nil
+	}
+	return v.Details()
+}
+
 func checkEmail(v *httpx.Validator, s string) {
 	if !v.Required("email", s != "") {
 		return
