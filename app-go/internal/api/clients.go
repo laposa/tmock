@@ -21,7 +21,7 @@ const TokenHeader = "X-Client-Token"
 
 // registerClients adds the client endpoints of spec §6.4: the token-or-user guard on GET
 // and PATCH /api/client/{id}, the user guard everywhere else.
-func (a *API) registerClients(mux *http.ServeMux) {
+func (a *API) registerClients(mux Mux) {
 	user := func(h http.HandlerFunc) http.Handler { return a.sessions.RequireUser(h) }
 	mux.Handle("GET /api/client", user(a.listClients))
 	mux.Handle("POST /api/client", user(a.createClient))

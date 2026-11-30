@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/laposa/tmock/app-go/internal/httpx"
 	"github.com/laposa/tmock/app-go/internal/logx"
+	"github.com/laposa/tmock/app-go/openapi"
 )
 
 func TestRoutes(t *testing.T) {
@@ -228,5 +230,33 @@ func TestProxyHasNoRequestLogButTraceContext(t *testing.T) {
 	}
 	if strings.Join(events, ",") != logx.EventProxyRequest+","+logx.EventHTTPPanic {
 		t.Errorf("events %v, want no %s for proxy requests", events, logx.EventHTTPRequest)
+	}
+}
+
+// Spec §6.5, §9.4: /swagger and /swagger/openapi.json are served by the server, not the UI,
+// with the security headers; the page replaces the CSP with its relaxed one.
+func TestSwaggerRoutes(t *testing.T) {
+	ui := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Header().Set("X-From", "ui") })
+	for _, production := range []bool{false, true} {
+		h := New(Options{UI: ui, Logger: slog.New(slog.DiscardHandler), Production: production})
+		for _, tc := range []struct{ path, csp string }{
+			{"/swagger", openapi.CSP},
+			{"/swagger/openapi.json", httpx.CSP},
+		} {
+			if production {
+				tc.csp += "; upgrade-insecure-requests"
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest("GET", tc.path, nil))
+			if rec.Code != http.StatusOK || rec.Header().Get("X-From") != "" {
+				t.Errorf("%s: status %d, X-From %q", tc.path, rec.Code, rec.Header().Get("X-From"))
+			}
+			if got := rec.Header().Get("Content-Security-Policy"); got != tc.csp {
+				t.Errorf("%s (production %v): CSP %q, want %q", tc.path, production, got, tc.csp)
+			}
+			if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
+				t.Errorf("%s: security headers missing: %v", tc.path, rec.Header())
+			}
+		}
 	}
 }

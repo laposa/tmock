@@ -10,7 +10,7 @@ import (
 
 // registerServices adds the service endpoints of spec §6.4 (guard: user). {path} is the
 // service's path, which never contains "/"; a request for a/b is an unknown route.
-func (a *API) registerServices(mux *http.ServeMux) {
+func (a *API) registerServices(mux Mux) {
 	user := func(h http.HandlerFunc) http.Handler { return a.sessions.RequireUser(h) }
 	mux.Handle("GET /api/service", user(a.listServices))
 	mux.Handle("POST /api/service", user(a.createService))

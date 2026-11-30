@@ -27,11 +27,24 @@ func New(a *app.App, s *auth.Sessions, logger *slog.Logger) *API {
 	return &API{app: a, sessions: s, logger: logger}
 }
 
-// Register adds the routes of spec §6.4 to mux. The health checks are registered by
-// internal/server, which also serves them without an API.
-func (a *API) Register(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/auth/login", a.login)
-	mux.HandleFunc("POST /api/auth/logout", a.logout)
+// Mux is where the routes are registered: an *http.ServeMux in the server, a recorder in
+// the OpenAPI route-coverage test (spec §6.5).
+type Mux interface {
+	Handle(pattern string, handler http.Handler)
+}
+
+// RegisterHealth adds the health checks of spec §6.4. They need no API, so internal/server
+// registers them even when it has none.
+func RegisterHealth(mux Mux) {
+	mux.Handle("GET /api/status", http.HandlerFunc(Status))
+	mux.Handle("GET /status", http.HandlerFunc(Status))
+}
+
+// Register adds the other routes of spec §6.4 to mux (RegisterHealth adds the health
+// checks). Every route must be documented in openapi/openapi.json; its test checks that.
+func (a *API) Register(mux Mux) {
+	mux.Handle("POST /api/auth/login", http.HandlerFunc(a.login))
+	mux.Handle("POST /api/auth/logout", http.HandlerFunc(a.logout))
 	mux.Handle("GET /api/auth/me", a.sessions.RequireUser(http.HandlerFunc(a.me)))
 	a.registerServices(mux)
 	a.registerScenarios(mux)

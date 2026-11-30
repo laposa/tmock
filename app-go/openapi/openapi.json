@@ -1,0 +1,757 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "tmock REST API",
+    "version": "2.0.0",
+    "description": "The REST API of tmock, for test automation and scripts. JSON in and out, UTF-8; the request body limit is 10 MB and unknown JSON fields are rejected with 400.\n\n**Authentication.** Most endpoints need the dashboard's session cookie `tmock_session`. In this page, log in with `POST /api/auth/login` (or in the dashboard, same browser): the browser then sends the cookie with every \"Try it out\" request. `GET` and `PATCH /api/client/{id}` also accept a client token in `X-Client-Token`.\n\n**PATCH semantics.** An absent field is left unchanged, `null` clears an optional field, and any other value sets it. `null` on a required field is 400.\n\nThe proxy (`/api/proxy/{service}/…`) is not part of this API: it forwards any method and path to the service's upstream."
+  },
+  "tags": [
+    { "name": "Health" },
+    { "name": "Session" },
+    { "name": "Services" },
+    { "name": "Scenarios" },
+    { "name": "Clients" },
+    { "name": "Users" }
+  ],
+  "security": [{ "sessionCookie": [] }],
+  "paths": {
+    "/api/status": {
+      "get": {
+        "tags": ["Health"],
+        "operationId": "getApiStatus",
+        "summary": "Health check",
+        "security": [],
+        "responses": { "200": { "$ref": "#/components/responses/Status" } }
+      }
+    },
+    "/status": {
+      "get": {
+        "tags": ["Health"],
+        "operationId": "getStatus",
+        "summary": "Health check (outside /api)",
+        "security": [],
+        "responses": { "200": { "$ref": "#/components/responses/Status" } }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": ["Session"],
+        "operationId": "login",
+        "summary": "Log in",
+        "description": "Starts a session and sets the `tmock_session` cookie. A wrong email or password is 401 with one generic message.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Credentials" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in; the session cookie is set.",
+            "headers": {
+              "Set-Cookie": { "description": "The session cookie, `tmock_session` (HttpOnly).", "schema": { "type": "string" } }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": ["Session"],
+        "operationId": "logout",
+        "summary": "Log out",
+        "description": "Deletes the session, if there is one, and clears the cookie.",
+        "security": [],
+        "responses": {
+          "204": { "description": "Logged out." },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "tags": ["Session"],
+        "operationId": "getMe",
+        "summary": "The logged-in user",
+        "responses": {
+          "200": { "description": "The user.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/api/service": {
+      "get": {
+        "tags": ["Services"],
+        "operationId": "listServices",
+        "summary": "List services",
+        "responses": {
+          "200": {
+            "description": "Every service.",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Service" } } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      },
+      "post": {
+        "tags": ["Services"],
+        "operationId": "createService",
+        "summary": "Create a service",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServiceInput" } } }
+        },
+        "responses": {
+          "201": { "description": "The new service.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Service" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      }
+    },
+    "/api/service/{path}": {
+      "parameters": [{ "$ref": "#/components/parameters/ServicePath" }],
+      "get": {
+        "tags": ["Services"],
+        "operationId": "getService",
+        "summary": "Get a service",
+        "responses": {
+          "200": { "description": "The service.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Service" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "patch": {
+        "tags": ["Services"],
+        "operationId": "updateService",
+        "summary": "Update a service",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ServicePatch" } } }
+        },
+        "responses": {
+          "200": { "description": "The updated service.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Service" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      },
+      "delete": {
+        "tags": ["Services"],
+        "operationId": "deleteService",
+        "summary": "Delete a service",
+        "description": "Also deletes its scenarios and their client assignments.",
+        "responses": {
+          "204": { "description": "Deleted." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/scenario": {
+      "get": {
+        "tags": ["Scenarios"],
+        "operationId": "listScenarios",
+        "summary": "List scenarios",
+        "description": "Ordered by service path, then name, with full bodies.",
+        "parameters": [
+          {
+            "name": "service",
+            "in": "query",
+            "description": "Only the scenarios of this service. An unknown path returns `[]`.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The scenarios.",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Scenario" } } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      },
+      "post": {
+        "tags": ["Scenarios"],
+        "operationId": "createScenario",
+        "summary": "Create a scenario",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScenarioInput" } } }
+        },
+        "responses": {
+          "201": { "description": "The new scenario.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Scenario" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      }
+    },
+    "/api/scenario/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Scenarios"],
+        "operationId": "getScenario",
+        "summary": "Get a scenario",
+        "responses": {
+          "200": { "description": "The scenario.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Scenario" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "patch": {
+        "tags": ["Scenarios"],
+        "operationId": "updateScenario",
+        "summary": "Update a scenario",
+        "description": "Setting `service` moves the scenario to that service.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ScenarioPatch" } } }
+        },
+        "responses": {
+          "200": { "description": "The updated scenario.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Scenario" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      },
+      "delete": {
+        "tags": ["Scenarios"],
+        "operationId": "deleteScenario",
+        "summary": "Delete a scenario",
+        "responses": {
+          "204": { "description": "Deleted." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/client": {
+      "get": {
+        "tags": ["Clients"],
+        "operationId": "listClients",
+        "summary": "List clients",
+        "responses": {
+          "200": {
+            "description": "Every client.",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Client" } } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      },
+      "post": {
+        "tags": ["Clients"],
+        "operationId": "createClient",
+        "summary": "Create a client",
+        "description": "A client can only be enabled when it has a condition.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ClientInput" } } }
+        },
+        "responses": {
+          "201": { "description": "The new client.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Client" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      }
+    },
+    "/api/client/disable-all": {
+      "post": {
+        "tags": ["Clients"],
+        "operationId": "disableAllClients",
+        "summary": "Disable every client",
+        "responses": {
+          "204": { "description": "Every client is disabled." },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/api/client/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["Clients"],
+        "operationId": "getClient",
+        "summary": "Get a client",
+        "description": "With `X-Client-Token`, `{id}` must be the token's client (else 403).",
+        "security": [{ "clientToken": [] }, { "sessionCookie": [] }],
+        "responses": {
+          "200": { "description": "The client.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Client" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "patch": {
+        "tags": ["Clients"],
+        "operationId": "updateClient",
+        "summary": "Update a client",
+        "description": "With `X-Client-Token`, `{id}` must be the token's client and the body may contain only `enabled` and `scenarios` (else 403, naming the fields).",
+        "security": [{ "clientToken": [] }, { "sessionCookie": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ClientPatch" } } }
+        },
+        "responses": {
+          "200": { "description": "The updated client.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Client" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      },
+      "delete": {
+        "tags": ["Clients"],
+        "operationId": "deleteClient",
+        "summary": "Delete a client",
+        "responses": {
+          "204": { "description": "Deleted." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/client/{id}/token": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "post": {
+        "tags": ["Clients"],
+        "operationId": "generateClientToken",
+        "summary": "Generate a client token",
+        "description": "Replaces any existing token. The token is shown only in this response.",
+        "responses": {
+          "201": { "description": "The new token.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Token" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "delete": {
+        "tags": ["Clients"],
+        "operationId": "revokeClientToken",
+        "summary": "Revoke the client's token",
+        "description": "204 also when the client has no token.",
+        "responses": {
+          "204": { "description": "Revoked." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/user/profile": {
+      "get": {
+        "tags": ["Users"],
+        "operationId": "getProfile",
+        "summary": "Your own account",
+        "responses": {
+          "200": { "description": "The user.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      },
+      "patch": {
+        "tags": ["Users"],
+        "operationId": "updateProfile",
+        "summary": "Update your own account",
+        "description": "A new password needs the correct current password. `admin` cannot be changed here.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProfilePatch" } } }
+        },
+        "responses": {
+          "200": { "description": "The updated user.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      }
+    },
+    "/api/user": {
+      "get": {
+        "tags": ["Users"],
+        "operationId": "listUsers",
+        "summary": "List users (admin)",
+        "responses": {
+          "200": {
+            "description": "Every user.",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/User" } } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      },
+      "post": {
+        "tags": ["Users"],
+        "operationId": "createUser",
+        "summary": "Create a user (admin)",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserInput" } } }
+        },
+        "responses": {
+          "201": { "description": "The new user.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      }
+    },
+    "/api/user/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "patch": {
+        "tags": ["Users"],
+        "operationId": "updateUser",
+        "summary": "Update a user (admin)",
+        "description": "Demoting the last admin is 400.",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/UserPatch" } } }
+        },
+        "responses": {
+          "200": { "description": "The updated user.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } } },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" }
+        }
+      },
+      "delete": {
+        "tags": ["Users"],
+        "operationId": "deleteUser",
+        "summary": "Delete a user (admin)",
+        "description": "Deleting your own account or the last admin is 400.",
+        "responses": {
+          "204": { "description": "Deleted." },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "tmock_session",
+        "description": "The dashboard's session cookie. It is HttpOnly, so it cannot be typed in here: log in with POST /api/auth/login (or in the dashboard) and the browser sends it."
+      },
+      "clientToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Client-Token",
+        "description": "A client's token (`tmck_…`), from POST /api/client/{id}/token. Accepted only by GET and PATCH /api/client/{id}, for that client."
+      }
+    },
+    "parameters": {
+      "Id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "A positive integer, written canonically (`7`, not `07` or `+7`).",
+        "schema": { "type": "integer", "format": "int64", "minimum": 1 }
+      },
+      "ServicePath": {
+        "name": "path",
+        "in": "path",
+        "required": true,
+        "description": "The service's path.",
+        "schema": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,255}$" }
+      }
+    },
+    "responses": {
+      "Status": {
+        "description": "The server is up.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["status"],
+              "properties": { "status": { "const": "ok" } }
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "Validation failed, the JSON is malformed or has an unknown field, or the id is not a canonical integer. `details` maps field paths to messages.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Unauthorized": {
+        "description": "Not logged in, wrong credentials, or an unknown client token.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Forbidden": {
+        "description": "Not allowed: not an admin, a token for another client, or a field a token may not change. Also any POST, PUT, PATCH or DELETE that a browser sends cross-origin (`Cross-origin request rejected`); clients that are not browsers are not affected.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "PayloadTooLarge": {
+        "description": "The request body is larger than 10 MB.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "NotFound": {
+        "description": "Not found.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Conflict": {
+        "description": "Duplicate: a service path, scenario name within its service, client name or email that is taken.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["status", "message"],
+        "properties": {
+          "status": { "type": "integer" },
+          "message": { "type": "string" },
+          "details": {
+            "description": "Only for validation errors: field path (for example `condition.and[1].ip`) → message.",
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          }
+        },
+        "examples": [{ "status": 400, "message": "Validation failed", "details": { "email": "must be an email address" } }]
+      },
+      "Credentials": {
+        "type": "object",
+        "required": ["email", "password"],
+        "additionalProperties": false,
+        "properties": {
+          "email": { "type": "string" },
+          "password": { "type": "string", "format": "password" }
+        }
+      },
+      "Service": {
+        "type": "object",
+        "required": ["path", "name", "upstreamUrl"],
+        "properties": {
+          "path": { "type": "string", "examples": ["svc"] },
+          "name": { "type": "string", "examples": ["Svc"] },
+          "upstreamUrl": { "type": "string", "format": "uri", "examples": ["http://upstream.example"] }
+        }
+      },
+      "ServiceInput": {
+        "type": "object",
+        "required": ["path", "name", "upstreamUrl"],
+        "additionalProperties": false,
+        "description": "Leading and trailing white space is trimmed from every field.",
+        "properties": {
+          "path": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,255}$", "description": "Not `.` or `..`." },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "upstreamUrl": { "type": "string", "format": "uri", "maxLength": 2048, "description": "An absolute http or https URL with a host." }
+        }
+      },
+      "ServicePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Any subset of the create fields.",
+        "properties": {
+          "path": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,255}$" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "upstreamUrl": { "type": "string", "format": "uri", "maxLength": 2048 }
+        }
+      },
+      "Method": {
+        "type": "string",
+        "description": "Stored upper-case.",
+        "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+      },
+      "ResponseHeaders": {
+        "type": "object",
+        "description": "Header name → value; `null` deletes the header from the upstream response. Names are HTTP tokens and must not differ only in case; values have no line breaks. Content-Length, Transfer-Encoding, Trailer and the hop-by-hop headers are set by tmock and are rejected.",
+        "additionalProperties": { "type": ["string", "null"] },
+        "examples": [{ "Content-Type": "application/json", "X-Remove-Me": null }]
+      },
+      "Scenario": {
+        "type": "object",
+        "required": ["id", "service", "name", "requestMethod", "requestPath", "requestCondition", "responseCode", "responseHeaders", "responseBody", "skipProxy"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "service": { "type": "string", "description": "The service's path." },
+          "name": { "type": "string" },
+          "requestMethod": { "oneOf": [{ "$ref": "#/components/schemas/Method" }, { "type": "null" }] },
+          "requestPath": { "type": ["string", "null"], "examples": ["content"] },
+          "requestCondition": { "type": ["string", "null"], "examples": ["$request.query.page > \"1\""] },
+          "responseCode": { "type": ["integer", "null"], "minimum": 100, "maximum": 599 },
+          "responseHeaders": { "oneOf": [{ "$ref": "#/components/schemas/ResponseHeaders" }, { "type": "null" }] },
+          "responseBody": { "type": ["string", "null"] },
+          "skipProxy": { "type": "boolean" }
+        }
+      },
+      "ScenarioInput": {
+        "type": "object",
+        "required": ["service", "name"],
+        "additionalProperties": false,
+        "description": "Values are trimmed (`requestPath` also of `/`); an empty string is unset. `skipProxy: true` needs a non-empty `responseBody`. An unknown service is 404, after validation.",
+        "properties": {
+          "service": { "type": "string" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "requestMethod": { "oneOf": [{ "$ref": "#/components/schemas/Method" }, { "type": "null" }] },
+          "requestPath": { "type": ["string", "null"] },
+          "requestCondition": { "type": ["string", "null"], "description": "A request-condition expression. One that does not parse is 400, with the error position." },
+          "responseCode": { "type": ["integer", "null"], "minimum": 100, "maximum": 599 },
+          "responseHeaders": { "oneOf": [{ "$ref": "#/components/schemas/ResponseHeaders" }, { "type": "null" }] },
+          "responseBody": { "type": ["string", "null"], "description": "Rendered as a Liquid template when it contains `{{` or `{%`." },
+          "skipProxy": { "type": "boolean", "default": false }
+        }
+      },
+      "ScenarioPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Any subset of the create fields. `null` clears an optional field; `null` for `service`, `name` or `skipProxy` is 400.",
+        "properties": {
+          "service": { "type": "string" },
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "requestMethod": { "oneOf": [{ "$ref": "#/components/schemas/Method" }, { "type": "null" }] },
+          "requestPath": { "type": ["string", "null"] },
+          "requestCondition": { "type": ["string", "null"] },
+          "responseCode": { "type": ["integer", "null"], "minimum": 100, "maximum": 599 },
+          "responseHeaders": { "oneOf": [{ "$ref": "#/components/schemas/ResponseHeaders" }, { "type": "null" }] },
+          "responseBody": { "type": ["string", "null"] },
+          "skipProxy": { "type": "boolean" }
+        }
+      },
+      "Header": {
+        "type": "object",
+        "required": ["header", "value"],
+        "additionalProperties": false,
+        "properties": {
+          "header": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "value": { "type": "string", "minLength": 1, "maxLength": 255 }
+        }
+      },
+      "Condition": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Which requests a client is. Exactly one predicate per node: `and`, `or`, `headerMatch`, `headerRegex` (an RE2 expression), `ip` or `cidr` (no IPv6 zone). `not` negates the node.",
+        "properties": {
+          "and": { "type": "array", "items": { "$ref": "#/components/schemas/Condition" } },
+          "or": { "type": "array", "items": { "$ref": "#/components/schemas/Condition" } },
+          "not": { "type": "boolean" },
+          "headerMatch": { "$ref": "#/components/schemas/Header" },
+          "headerRegex": { "$ref": "#/components/schemas/Header" },
+          "ip": { "type": "string", "examples": ["10.0.0.1"] },
+          "cidr": { "type": "string", "examples": ["10.0.0.0/24"] }
+        },
+        "examples": [{ "or": [{ "ip": "10.0.0.1" }, { "headerMatch": { "header": "X-Env", "value": "qa" } }] }]
+      },
+      "Client": {
+        "type": "object",
+        "required": ["id", "name", "enabled", "condition", "scenarios", "hasToken"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "name": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "condition": { "oneOf": [{ "$ref": "#/components/schemas/Condition" }, { "type": "null" }] },
+          "scenarios": { "type": "array", "description": "The assigned scenario ids, sorted.", "items": { "type": "integer", "format": "int64" } },
+          "hasToken": { "type": "boolean" }
+        }
+      },
+      "ClientInput": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "enabled": { "type": "boolean", "default": false, "description": "Needs a condition." },
+          "condition": { "oneOf": [{ "$ref": "#/components/schemas/Condition" }, { "type": "null" }] },
+          "scenarios": { "type": "array", "description": "Every assigned scenario id; duplicates are dropped, unknown ids are 400.", "items": { "type": "integer", "format": "int64" } }
+        }
+      },
+      "ClientPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "`null` for `name`, `enabled` or `scenarios` is 400; `null` for `condition` clears it (refused while the client is enabled). With a client token, only `enabled` and `scenarios`.",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "enabled": { "type": "boolean" },
+          "condition": { "oneOf": [{ "$ref": "#/components/schemas/Condition" }, { "type": "null" }] },
+          "scenarios": { "type": "array", "items": { "type": "integer", "format": "int64" } }
+        }
+      },
+      "Token": {
+        "type": "object",
+        "required": ["token"],
+        "properties": { "token": { "type": "string", "pattern": "^tmck_[A-Za-z0-9_-]{43}$" } }
+      },
+      "User": {
+        "type": "object",
+        "description": "Never contains the password.",
+        "required": ["id", "name", "email", "admin"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "name": { "type": "string" },
+          "email": { "type": "string", "format": "email" },
+          "admin": { "type": "boolean" }
+        }
+      },
+      "UserInput": {
+        "type": "object",
+        "required": ["name", "email", "password"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "email": { "type": "string", "format": "email", "maxLength": 254, "description": "A bare address; uniqueness ignores case." },
+          "password": { "type": "string", "format": "password", "minLength": 8, "maxLength": 1024 },
+          "admin": { "type": "boolean", "default": false }
+        }
+      },
+      "UserPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "`null` on any field is 400.",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "email": { "type": "string", "format": "email", "maxLength": 254 },
+          "password": { "type": "string", "format": "password", "minLength": 8, "maxLength": 1024 },
+          "admin": { "type": "boolean" }
+        }
+      },
+      "ProfilePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "`newPassword` needs `currentPassword`; `currentPassword` alone changes nothing. `null` on any field is 400.",
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "email": { "type": "string", "format": "email", "maxLength": 254 },
+          "currentPassword": { "type": "string", "format": "password" },
+          "newPassword": { "type": "string", "format": "password", "minLength": 8, "maxLength": 1024 }
+        }
+      }
+    }
+  }
+}

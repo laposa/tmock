@@ -12,11 +12,14 @@ import (
 	"github.com/laposa/tmock/app-go/internal/api"
 	"github.com/laposa/tmock/app-go/internal/httpx"
 	"github.com/laposa/tmock/app-go/internal/logx"
+	"github.com/laposa/tmock/app-go/openapi"
 )
 
 // Options configures the handler.
 type Options struct {
-	// UI serves every path outside /api/ and /status. If nil, those paths are 404.
+	// UI serves every path outside /api/ and /status, except GET /swagger and
+	// GET /swagger/openapi.json (other /swagger paths and methods reach it too). If nil,
+	// those paths are 404.
 	UI http.Handler
 	// API adds the REST routes of spec §6.4. If nil, only the health checks are served.
 	API *api.API
@@ -48,8 +51,7 @@ func New(opts Options) http.Handler {
 	// The API has its own mux, so that an unknown API path is a JSON 404 and a wrong
 	// method a JSON 405, instead of falling through to the UI.
 	apiMux := http.NewServeMux()
-	apiMux.HandleFunc("GET /api/status", api.Status)
-	apiMux.HandleFunc("GET /status", api.Status)
+	api.RegisterHealth(apiMux)
 	if opts.API != nil {
 		opts.API.Register(apiMux)
 	}
@@ -58,6 +60,7 @@ func New(opts Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", apiHandler)
 	mux.Handle("/status", apiHandler)
+	openapi.Register(mux, opts.Production)
 	if opts.UI != nil {
 		mux.Handle("/", opts.UI)
 	}

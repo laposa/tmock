@@ -4,15 +4,16 @@ The Go rewrite of Tmock: REST API, proxy/mock engine and server-rendered dashboa
 module and one binary. The legacy Node app lives in `../api` and `../app` until cutover.
 
 - **Why and what:** [../intent.md](../intent.md) and [../spec.md](../spec.md).
-- **Status:** iteration **I13** (proxy hardening, milestone M2). You can log in and manage services, scenarios,
+- **Status:** iteration **I14** (OpenAPI and swagger). You can log in and manage services, scenarios,
   clients (with the condition builder, scenario assignments and client tokens), and, as an
   admin, user accounts; every user can edit their own account. The REST API has login,
   logout, `me` and CRUD on `/api/service`, `/api/scenario`, `/api/client` (with client tokens)
   and `/api/user` (with `/api/user/profile`). `/api/proxy/{service}/…` matches clients by
   their conditions, picks a scenario (including its request condition) and mocks the
   response (or forwards the request unchanged); a body that starts with
-  `<% TEMPLATE: LiquidJS %>` is a Liquid template, rendered on every request. Progress is
-  tracked in spec §16.
+  `<% TEMPLATE: LiquidJS %>` is a Liquid template, rendered on every request. The REST API
+  is documented in `openapi/openapi.json`, browsable at `/swagger`. Progress is tracked in
+  spec §16.
 
 ## Prerequisites
 
@@ -211,6 +212,17 @@ with `-race`).
 clients checked. Before I13, a 32 KB copy buffer per response made it 37 KB per request.
 These are now pooled. The rest is `ReverseProxy` cloning the request, routing and the log line.
 
+**API docs** (I14): with `make run`, open http://localhost:3000/swagger. It lists every REST
+endpoint from `openapi/openapi.json` (also served at `/swagger/openapi.json`). To use "Try it
+out", run `POST /api/auth/login` on the page (or log in to the dashboard in the same
+browser): the browser then sends the session cookie with each request. The page loads
+Swagger UI from jsDelivr, pinned to one version with SRI hashes (`openapi/openapi.go`), so it
+needs internet access; its CSP allows only those two files and its own inline script.
+
+The document is written by hand. When you add, remove or change an API route, update
+`openapi/openapi.json` in the same change: `go test ./openapi` fails while a registered route
+is missing from it, or it documents one that does not exist.
+
 Without `SESSION_SECRET`, sessions end when the server restarts (spec §9.2); set one in `.env` to
 keep them.
 
@@ -384,6 +396,7 @@ internal/views/layout/      page shells: the logged-in page and the bare login p
 internal/views/pages/       pages composed from components
 internal/views/hx/          htmx attribute helpers
 internal/archtest/    import-boundary test (spec §1.3)
+openapi/              openapi.json (embedded), the /swagger page and the route-coverage test (spec §6.5)
 static/               CSS, JS, images and vendored libraries, embedded with go:embed
 ```
 
