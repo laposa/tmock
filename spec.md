@@ -1893,6 +1893,27 @@ CMD ["serve"]
   `MIGRATE_ON_START=true`.
 - The base image tags are illustrative. Pin exact tags (or digests) when implementing.
 
+Found when implementing the image (Docker Hardened Images instead of distroless):
+
+- The base images are Docker Hardened Images: `dhi.io/golang:1.27.4-debian13-dev` for the
+  build (the toolchain the code is tested with; Go 1.25 is out of support) and
+  `dhi.io/static:20250419-debian13` for the runtime (no shell, no package manager, CA
+  certificates and tzdata, user `nonroot` 65532; its date tag is the base version, the
+  image itself is rebuilt continuously). Both are pinned by digest; tag and digest change
+  together. Pulling needs `docker login dhi.io` with a Docker Hub account.
+- The build verifies modules (`go mod verify`), is reproducible (`-trimpath`,
+  `-buildvcs=false`, `-buildid=`) and caches modules and builds in BuildKit cache mounts.
+  The binary is `/usr/local/bin/tmock`, owned by root, mode `0555`; `USER 65532:65532` is
+  stated explicitly.
+- The build context is the repository root, which holds `node_modules`, database dumps and
+  `.env` files. `app-go/Dockerfile.dockerignore` is an allowlist (`*`, then only
+  `go.mod`, `go.sum`, `cmd/`, `internal/`, `openapi/`, `static/`, without tests or
+  `testdata`), read by BuildKit for this Dockerfile only, so the legacy build is unchanged.
+- `make docker` builds it (`IMAGE` overrides the name). The image (about 25 MB) runs with
+  `--read-only --cap-drop ALL --security-opt no-new-privileges`: migrate, seed, serve, the
+  API, `/swagger` and a proxied HTTPS upstream were checked that way.
+- No `HEALTHCHECK`: the image has no shell or HTTP client; orchestrators probe `/status`.
+
 **CI (optional, needs approval).** A new workflow, `.github/workflows/build-go.yaml`, triggered
 manually and on pushes to `master`, runs `go vet`, `go test` (with a PostgreSQL service container)
 and pushes `laposa/tmock:go-<yymmdd>.<sha>`. The existing `build.yaml` and its tags are untouched

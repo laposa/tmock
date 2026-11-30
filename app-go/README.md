@@ -245,6 +245,29 @@ dropped, and a client whose condition had to change is imported disabled. Legacy
 tokens keep working. The dumps contain password hashes and tokens: keep them out of git
 (`/tmock_dump_*.sql` is ignored at the repository root).
 
+**Production image** (spec §13.2). `app-go/Dockerfile` builds on Docker Hardened Images: the
+Go toolchain image `dhi.io/golang:*-dev` for the build, `dhi.io/static` (no shell, no package
+manager, CA certificates and tzdata, user 65532) for the runtime, both pinned by digest. The
+registry needs a (free) Docker Hub account:
+
+```bash
+docker login dhi.io
+make docker                                   # from app-go/; same as: docker build -f app-go/Dockerfile -t tmock-go . (from the root)
+docker run --rm tmock-go help
+docker run --rm --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e DATABASE_URL='postgres://tmock:tmock@localhost:5432/tmock?sslmode=disable' tmock-go migrate
+docker run --rm --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -e DATABASE_URL='postgres://tmock:tmock@localhost:5432/tmock?sslmode=disable' tmock-go   # serve on :3000
+```
+
+The image is about 25 MB and works with a read-only root filesystem and no capabilities;
+run it that way in production. The build context is the repository root, but
+`Dockerfile.dockerignore` (an allowlist) sends only `go.mod`, `go.sum`, `cmd/`, `internal/`,
+`openapi/` and `static/`, without tests: database dumps, `.env` files and `node_modules`
+never reach the build. When a package outside those directories becomes part of the
+binary, add it there. To update a base image, change its tag and digest together (the
+commands are in the Dockerfile).
+
 Without `SESSION_SECRET`, sessions end when the server restarts (spec §9.2); set one in `.env` to
 keep them.
 
@@ -379,6 +402,8 @@ remaining logs 5 s to be sent.
 See spec §2.3 for the full layout. What exists so far:
 
 ```
+Dockerfile            production image on Docker Hardened Images (spec §13.2); its build
+                      context allowlist is Dockerfile.dockerignore
 cmd/tmock/            the binary: config, logging set-up, lifecycle; the only package that
                       wires the UI into the server
 cmd/echo-upstream/    dev tool: a fake upstream that echoes each request as JSON
