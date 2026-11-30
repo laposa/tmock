@@ -1508,6 +1508,35 @@ implementation is new.
   `issueRequest()` on Confirm or `dropRequest()` on Cancel or Escape, instead of
   `window.confirm`. Alpine components that need to ask (the scenario editor's unsaved-changes
   guard) dispatch `confirm:ask` on `document` with `{question, accept}` (found in I06).
+- Found in I16 (accessibility, error messages):
+  - **Focus after swaps.** A swap that replaces the focused element (a switch in a table, a
+    chip's ✕, a condition-builder button) used to drop keyboard focus to `<body>`. `app.js`
+    describes the focused element before each swap (id, or `hx-*` URL with name and value,
+    and its position in the nearest ancestor with an id) and, after settle, focuses its
+    counterpart. A response can name the element to focus with `data-autofocus` (the
+    builder does, from `builder.FocusAfter`: a new expression's first input, a new or
+    removed node's "Add Expression" button, the NOT/AND-OR chip again). Client rows carry
+    `id="client-<id>"` for this.
+  - **Confirmation dialog**: named (`aria-label="Confirm"`), and Cancel has `autofocus`, so
+    Enter straight away cancels rather than deletes.
+  - **Popovers** close on Escape (WCAG 1.4.13) without closing a dialog around them. The
+    "Add Expression" menu is a disclosure of plain buttons (no `role="menu"`, which promises
+    arrow keys); Escape closes it and focuses its button.
+  - **Toasts** pause while hovered or focused and get the rest of their time back after
+    (WCAG 2.2.1).
+  - **Loading.** `components.LoadingBar`, a thin bar at the top, shows while any request
+    is in flight (CSS `:root:has(.htmx-request)`, from 150 ms, so fast requests do not
+    flicker; static under `prefers-reduced-motion`). A button whose request is in flight
+    (or a submit button of a form whose request is) shows a spinner and takes no clicks,
+    so a double click sends one request; the bar is hidden behind an open dialog, the
+    button is not.
+  - **Error toasts.** After a failed form save the toast says "Correct the N highlighted
+    fields and try again." when there are field problems (they are shown in the form),
+    instead of "Validation failed" or the messages without their field names; otherwise
+    the message itself. Toasts of `ui.fail` have a title by status ("Not found", "Not
+    allowed", "Conflict", "Too large", "Something went wrong", "Not done") instead of
+    "Error"; a not-found message adds "It may have been deleted meanwhile: reload the page
+    to see the current state."; an unexpected error says the server log has the details.
 - **Login:** a failed login re-renders the form with `422` and the message above the fields
   (empty fields: the messages next to them), like any form error. A logged-in user who opens
   `/login` is redirected to `/`. Logout is a `POST /logout` form in the navigation, not a link. It asks "Are you sure you want to
@@ -1622,6 +1651,13 @@ A `<textarea>` with a monospace font and no wrapping. Alpine adds: Tab inserts t
 "Format JSON" button (shown when the language is JSON) pretty-prints the content and shows a parse
 error inline if the JSON is invalid. There is no syntax highlighting.
 
+Found in I16: because Tab inserts spaces, a keyboard user could leave the body only
+backwards (Shift+Tab), never on to Skip Proxy and Save. Ctrl+M switches Tab between
+inserting spaces and moving the focus (the CodeMirror convention), and a hint under the
+textarea, which it is described by, says which it does now. Without JavaScript Tab moves
+the focus, as the hint says then. Removing a header row (✕) focuses the next row, the
+previous one, or "Add Header".
+
 ### 10.5 Client condition builder (server-side tree)
 
 - The condition is rendered recursively by Go. Each node is a set of form inputs named by its path
@@ -1684,6 +1720,15 @@ native `<dialog>`, `<details>`, `popover` and `:has()`.
 - **CSP is unchanged** (§9.4): the stylesheet is a static file under `style-src 'self'`, and no
   component uses inline `style` attributes or `<style>` elements.
 
+Found in I16: a few legacy colours fail WCAG AA contrast (4.5:1 for text), and are
+adjusted in the token block, as close to the legacy values as passes: the link `#596dde`
+→ `#5669dc` (4.49:1 → 4.72:1 on white); in dark mode, and on the dark tables in both
+themes, `#8494ec`; muted text alpha 0.66 → 0.74 (light) and 0.45 → 0.55 (dark); the danger
+red `#f44336` → `#d32f2f` (white on it 3.68:1 → 4.98:1). The condition builder's NOT chip
+when off was the red chip at 30% opacity (2.2:1); it is now outlined and struck through
+in the text colour. axe-core (WCAG 2.2 AA and best practices) reports no violations on any
+page or dialog, in light and dark mode.
+
 Switches are styled checkboxes. The layout is centred with a maximum width. It MUST remain usable
 at laptop widths; phone layout is a nice-to-have.
 
@@ -1699,7 +1744,8 @@ change later in one place without editing the pages.
   confirmation dialog, toast region, brand, nav and nav item; from I06 also the toggle field
   (an optional field with its enable switch) and the form section (`<fieldset>`); from I07 the
   chip list, button group and copy field; from I08 the hidden input, the menu, the inline
-  error and the condition group and condition item (the builder's composites). The output
+  error and the condition group and condition item (the builder's composites); from I16
+  the loading bar. The output
   element went with the placeholder pages it served. Composites built from these (the
   condition-group row, the header key/value rows) are components too, even when only one page
   uses them.
@@ -2380,5 +2426,5 @@ Update this table as issues are created and closed.
 | I13 | Proxy hardening (M2) | | In review | end-to-end proxy tests over real HTTP (clients, conditions, expressions, templates), replayed concurrently under `-race`; `ReverseProxy.BufferPool` (37 KB → 4.2 KB per passthrough request); `PROXY_UPSTREAM_TIMEOUT` also on the TLS handshake; 1 MB header limits both ways (`431`; `502` with `response_headers_too_large`); framing and hop-by-hop headers rejected in scenarios and dropped from stored ones (`httpx.ReservedResponseHeader`); `dev/m2-check.sh` for the §12 rows; after review: the session cookie is never forwarded upstream nor set by a proxy response, and security proposals P1–P3 in §9.7 |
 | I14 | OpenAPI and swagger | #63 | In progress | hand-written `openapi/openapi.json` (29 operations); `/swagger` loads swagger-ui-dist 5.36.0 from jsDelivr with SRI, CSP adds only those files and the inline script's hash; route-coverage test via `api.Mux` recorder and `api.RegisterHealth`; "Try it out" verified in Chromium with a session from `POST /api/auth/login` |
 | I15 | Legacy import | #64 | In progress | `tmock import-legacy` (`--legacy-dsn` or `LEGACY_DATABASE_URL`, `--dry-run`); `internal/legacyimport` (read in one read-only snapshot, convert with the API's validators, report) and `store.Importer` (one transaction, tables locked, refuses a non-empty target); legacy condition semantics (first predicate only) recorded in §13.1; production copy: 2 issues; legacy token verified with the client-token `PATCH` |
-| I16 | Hardening and polish | | Planned | |
+| I16 | Hardening and polish | #67 | In progress | keyboard: focus kept after swaps (`app.js`, `data-autofocus`, `builder.FocusAfter`), confirm dialog focuses Cancel, Escape on popovers and the Add Expression menu; toasts pause on hover/focus; WCAG AA colour tokens (axe clean, light and dark); `components.LoadingBar` and busy buttons; error toasts by status and "Correct the N highlighted fields"; empty Scenarios page points to Services; README configuration reference. Security proposals P1–P3 and the login rate limit postponed |
 | I17 | Packaging and cutover (M3) | | Planned | |

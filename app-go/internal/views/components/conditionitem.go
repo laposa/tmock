@@ -23,6 +23,7 @@ type ConditionInput struct {
 	Value       string
 	Placeholder string
 	Error       string
+	Autofocus   bool // focused after the builder's answer is swapped in (data-autofocus)
 }
 
 // ConditionItemProps configures a ConditionItem.
@@ -69,6 +70,7 @@ func ConditionItem(p ConditionItemProps) g.Node {
 		return h.Input(h.Class("condition-item__input"), h.Type("text"), h.ID(id), h.Name(in.Name),
 			g.If(in.Value != "", h.Value(in.Value)),
 			g.If(in.Placeholder != "", h.Placeholder(in.Placeholder)),
+			g.If(in.Autofocus, g.Attr("data-autofocus")),
 			h.Aria("label", in.Label),
 			g.If(in.Error != "", g.Group{h.Aria("invalid", "true"), h.Aria("describedby", id+"-message")}),
 		)

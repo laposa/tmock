@@ -74,7 +74,7 @@ func ClientsTable(list []app.Client) g.Node {
 						hx.Confirm("Are you sure you want to revoke the token of the client " + c.Name + "?")}}),
 			)
 		}
-		rows = append(rows, components.TableRow{Cells: []g.Node{
+		rows = append(rows, components.TableRow{Attrs: []g.Node{h.ID(fmt.Sprintf("client-%d", c.ID))}, Cells: []g.Node{
 			components.Switch(components.SwitchProps{
 				Label: "Enabled: " + c.Name, HideLabel: true, Name: "enabled", Checked: c.Enabled,
 				Attrs: []g.Node{hx.Post(url + "/enabled"), hx.Trigger("change")},

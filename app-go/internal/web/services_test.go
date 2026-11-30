@@ -120,7 +120,7 @@ func TestServicesPage(t *testing.T) {
 	}
 	wantContains(t, "table after rename", rec.Body.String(), `hx-get="/ui/services/renamed/edit"`, "https://up.test/v2")
 	if rec := serve(h, "GET", "/ui/services/svc/edit", c, true); rec.Code != 404 || rec.Header().Get("HX-Reswap") != "none" ||
-		triggers(t, rec)["toast"]["message"] != `Service "svc" not found` {
+		!strings.HasPrefix(triggers(t, rec)["toast"]["message"], `Service "svc" not found. It may have been deleted meanwhile`) {
 		t.Errorf("edit old path: %d %v", rec.Code, rec.Header())
 	}
 
@@ -147,7 +147,9 @@ func TestServiceFormErrors(t *testing.T) {
 	if rec.Code != 422 || rec.Header().Get("HX-Retarget") != "" {
 		t.Fatalf("invalid: %d %v", rec.Code, rec.Header())
 	}
-	if tr := triggers(t, rec); tr["toast"]["type"] != "error" || tr["modal:close"] != nil {
+	// I16: the toast says where the problems are, not "Validation failed".
+	if tr := triggers(t, rec); tr["toast"]["type"] != "error" || tr["modal:close"] != nil ||
+		tr["toast"]["title"] != "The service was not saved" || tr["toast"]["message"] != "Correct the 3 highlighted fields and try again." {
 		t.Errorf("invalid triggers: %v", tr)
 	}
 	wantContains(t, "invalid form", body,
@@ -166,8 +168,8 @@ func TestServiceFormErrors(t *testing.T) {
 	}
 	rec = send(h, "POST", "/ui/services", serviceForm("svc", "Svc 2", "http://up.test"), c, true)
 	wantContains(t, "duplicate", rec.Body.String(), `role="alert">A service with path &#34;svc&#34; already exists</div>`)
-	if rec.Code != 422 {
-		t.Errorf("duplicate: %d", rec.Code)
+	if rec.Code != 422 || triggers(t, rec)["toast"]["message"] != `A service with path "svc" already exists` {
+		t.Errorf("duplicate: %d %v", rec.Code, triggers(t, rec))
 	}
 
 	// A failed rename keeps posting to the stored path.

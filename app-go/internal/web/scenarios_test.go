@@ -174,7 +174,7 @@ func TestScenariosPage(t *testing.T) {
 	}
 	wantContains(t, "list after delete", rec.Body.String(), "No scenarios yet.")
 	if rec := serve(h, "DELETE", "/ui/scenarios/"+id, c, true); rec.Code != 404 || rec.Header().Get("HX-Reswap") != "none" ||
-		triggers(t, rec)["toast"]["message"] != "Scenario "+id+" not found" {
+		!strings.HasPrefix(triggers(t, rec)["toast"]["message"], "Scenario "+id+" not found. It may have been deleted meanwhile") {
 		t.Errorf("second delete: %d %v", rec.Code, rec.Header())
 	}
 	if rec := serve(h, "GET", "/ui/scenarios/abc/edit", c, true); rec.Code != 404 || rec.Header().Get("HX-Reswap") != "none" {

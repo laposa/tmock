@@ -13,6 +13,9 @@ func ToastRegion() g.Node {
 	return h.Div(h.Class("toasts"), h.ID("toasts"), g.Attr("x-data", "toasts"), h.Aria("live", "polite"),
 		h.Template(g.Attr("x-for", "toast in items"), g.Attr("x-bind:key", "toast.id"),
 			h.Div(h.Class("toast"), g.Attr("x-bind:data-type", "toast.type"), h.Role("status"),
+				// Stays while hovered or focused (app.js), so it cannot vanish mid-read.
+				g.Attr("x-on:mouseenter", "toast.pause"), g.Attr("x-on:mouseleave", "toast.resume"),
+				g.Attr("x-on:focusin", "toast.pause"), g.Attr("x-on:focusout", "toast.resume"),
 				h.Div(h.Class("toast__text"),
 					h.Strong(h.Class("toast__title"), g.Attr("x-text", "toast.title")),
 					h.P(h.Class("toast__message"), g.Attr("x-show", "toast.message"), g.Attr("x-text", "toast.message")),

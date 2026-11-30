@@ -10,11 +10,14 @@ import (
 // lets the request go ahead on Confirm. The buttons are, in order, Confirm and Cancel,
 // as in the legacy dialog.
 func ConfirmDialog() g.Node {
-	return h.Dialog(h.Class("confirm"), h.ID("confirm"), g.Attr("x-data", "confirm"), h.Aria("describedby", "confirm-message"),
+	return h.Dialog(h.Class("confirm"), h.ID("confirm"), g.Attr("x-data", "confirm"),
+		h.Aria("label", "Confirm"), h.Aria("describedby", "confirm-message"),
 		h.P(h.Class("confirm__message"), h.ID("confirm-message"), g.Attr("x-text", "message")),
 		h.Div(h.Class("confirm__actions"),
 			Button(ButtonProps{Label: "Confirm", Variant: ButtonDanger, Attrs: []g.Node{g.Attr("x-on:click", "accept")}}),
-			Button(ButtonProps{Label: "Cancel", Attrs: []g.Node{g.Attr("x-on:click", "cancel")}}),
+			// Focused when the dialog opens (showModal honours autofocus), so that Enter
+			// or Space straight away cancels rather than deletes (I16).
+			Button(ButtonProps{Label: "Cancel", Attrs: []g.Node{g.Attr("x-on:click", "cancel"), h.AutoFocus()}}),
 		),
 	)
 }

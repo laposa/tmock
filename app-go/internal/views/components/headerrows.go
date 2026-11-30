@@ -36,7 +36,7 @@ func HeaderRows(p HeaderRowsProps) g.Node {
 		// A blank row for "Add Header" to copy.
 		h.Template(g.Attr("data-header-row-template"), headerRow(p, HeaderRow{})),
 		h.Div(h.Class("header-rows__actions"),
-			Button(ButtonProps{Label: "Add Header", Variant: ButtonText, Attrs: []g.Node{g.Attr("x-on:click", "add")}})),
+			Button(ButtonProps{Label: "Add Header", Variant: ButtonText, Attrs: []g.Node{g.Attr("x-on:click", "add"), g.Attr("data-header-add")}})),
 		g.If(p.Error != "", h.P(h.Class("header-rows__error"), h.Role("alert"), g.Text(p.Error))),
 	)
 }

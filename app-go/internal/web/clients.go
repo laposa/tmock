@@ -293,7 +293,7 @@ func (u *ui) clientFormError(w http.ResponseWriter, r *http.Request, user app.Us
 	case len(appErr.Details) == 0:
 		p.Error = appErr.Message
 	}
-	toast(w, toastError, "The client was not saved", appErr.Message)
+	toast(w, toastError, "The client was not saved", notSaved(appErr))
 	u.clientForm(w, r, user, http.StatusUnprocessableEntity, p)
 }
 
@@ -337,7 +337,7 @@ func (u *ui) pathClient(w http.ResponseWriter, r *http.Request) (app.Client, boo
 func (u *ui) pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
 	id, err := httpx.PathID(r, name)
 	if err != nil {
-		u.fail(w, r, app.NotFound("Not found"))
+		u.fail(w, r, app.NotFound("There is no such item"))
 		return 0, false
 	}
 	return id, true
@@ -387,8 +387,8 @@ func (u *ui) editCondition(w http.ResponseWriter, r *http.Request, user app.User
 		return
 	}
 	tree, err := builder.ParseForm(r.PostForm)
+	var e builder.Edit
 	if err == nil {
-		var e builder.Edit
 		if e, err = builder.ParseEdit(r.PostForm.Get(pages.EditParam)); err == nil {
 			err = builder.Apply(&tree, e)
 		}
@@ -397,7 +397,8 @@ func (u *ui) editCondition(w http.ResponseWriter, r *http.Request, user app.User
 		u.fail(w, r, app.BadRequest("The condition could not be changed"))
 		return
 	}
-	u.renderBuilder(w, r, user, http.StatusOK, pages.ConditionBuilderProps{ClientID: c.ID, ClientName: c.Name, Tree: tree, Unsaved: true})
+	u.renderBuilder(w, r, user, http.StatusOK, pages.ConditionBuilderProps{ClientID: c.ID, ClientName: c.Name, Tree: tree, Unsaved: true,
+		Focus: builder.FocusAfter(tree, e)})
 }
 
 // saveCondition is the builder's Save: the posted tree becomes the client's condition
@@ -433,7 +434,7 @@ func (u *ui) saveCondition(w http.ResponseWriter, r *http.Request, user app.User
 				p.Error = detailsText(appErr)
 			}
 		}
-		toast(w, toastError, "The condition was not saved", detailsText(appErr))
+		toast(w, toastError, "The condition was not saved", notSaved(appErr))
 		u.renderBuilder(w, r, user, http.StatusUnprocessableEntity, p)
 	default:
 		u.fail(w, r, err)

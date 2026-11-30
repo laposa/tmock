@@ -24,7 +24,7 @@ func Popover(p PopoverProps) g.Node {
 	}
 	return h.Div(h.Class("popover"), g.Attr("x-data", "popover"),
 		g.Attr("x-on:mouseenter", "show"), g.Attr("x-on:mouseleave", "hide"),
-		g.Attr("x-on:focusin", "show"), g.Attr("x-on:focusout", "hide"),
+		g.Attr("x-on:focusin", "show"), g.Attr("x-on:focusout", "hide"), g.Attr("x-on:keydown.escape", "dismiss"),
 		p.Trigger,
 		h.Div(h.Class("popover__panel"), h.ID(p.ID), g.Attr("popover", "manual"), h.Role("tooltip"), text),
 	)

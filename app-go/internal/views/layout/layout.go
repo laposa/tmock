@@ -52,6 +52,7 @@ func Page(p Props) g.Node {
 		components.ToastRegion(),
 		components.ModalHost(),
 		components.ConfirmDialog(),
+		components.LoadingBar(),
 	)
 }
 
