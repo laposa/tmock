@@ -4,6 +4,8 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -310,5 +312,28 @@ func TestChain(t *testing.T) {
 	}
 	if _, ok := l("MISSING"); ok {
 		t.Error("MISSING found")
+	}
+}
+
+// DEV_STATIC_DIR: the static directory, for development only.
+func TestDevStaticDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "app.css"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := load(t, map[string]string{"DEV_STATIC_DIR": dir}); err != nil || c.DevStaticDir != dir {
+		t.Errorf("valid: %q, %v", c.DevStaticDir, err)
+	}
+	if c, err := load(t, nil); err != nil || c.DevStaticDir != "" {
+		t.Errorf("unset: %q, %v", c.DevStaticDir, err)
+	}
+	_, err := load(t, map[string]string{"DEV_STATIC_DIR": t.TempDir()})
+	if err == nil || !strings.Contains(err.Error(), "DEV_STATIC_DIR: must be the static directory") {
+		t.Errorf("no app.css: %v", err)
+	}
+	_, err = load(t, map[string]string{"DEV_STATIC_DIR": dir, "TMOCK_ENV": "production",
+		"SESSION_SECRET": strings.Repeat("s", 32)})
+	if err == nil || !strings.Contains(err.Error(), "DEV_STATIC_DIR: is for development only") {
+		t.Errorf("production: %v", err)
 	}
 }

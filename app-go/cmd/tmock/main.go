@@ -157,9 +157,13 @@ func runServer(ctx context.Context, logger *slog.Logger, cfg config.Config, pool
 		Logger:    logger,
 	})
 	uc := app.New(pool, app.Options{Logger: logger, Hasher: password.Default, Catalog: cat})
+	if cfg.DevStaticDir != "" {
+		logger.Warn(fmt.Sprintf("DEV_STATIC_DIR is set: /static/ is served from %s, uncached, with live reload (development only)", cfg.DevStaticDir))
+	}
 	sessions := auth.New(store.NewSessions(pool), auth.Options{Secret: cfg.SessionSecret, Secure: cfg.Production(), Logger: logger})
 	handler := server.New(server.Options{
-		UI:  web.Handler(web.Deps{App: uc, Sessions: sessions, Logger: logger}),
+		UI: web.Handler(web.Deps{App: uc, Sessions: sessions, Logger: logger,
+			DevStaticDir: cfg.DevStaticDir, Stop: ctx.Done()}),
 		API: api.New(uc, sessions, logger),
 		Proxy: proxy.New(proxy.Options{
 			Catalog:                cat,

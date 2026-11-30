@@ -16,6 +16,7 @@ import (
 	"github.com/laposa/tmock/app-go/internal/app"
 	"github.com/laposa/tmock/app-go/internal/auth"
 	"github.com/laposa/tmock/app-go/internal/logx"
+	"github.com/laposa/tmock/app-go/internal/views/layout"
 	"github.com/laposa/tmock/app-go/static"
 )
 
@@ -24,6 +25,14 @@ type Deps struct {
 	App      *app.App
 	Sessions *auth.Sessions
 	Logger   *slog.Logger // nil means slog.Default()
+
+	// DevStaticDir, when set, serves /static/ from that directory instead of the embedded
+	// files, uncached, and adds the live style reload (devreload.go). Development only:
+	// config refuses it in production.
+	DevStaticDir string
+	// Stop ends the live-reload streams when it is closed (the server shutting down), so
+	// that they do not hold up the shutdown.
+	Stop <-chan struct{}
 }
 
 // ui holds the handlers' dependencies.
@@ -48,7 +57,13 @@ func Handler(d Deps) http.Handler {
 	u.registerScenarios(mux)
 	u.registerClients(mux)
 	u.registerAccounts(mux)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", staticFiles()))
+	if d.DevStaticDir != "" {
+		layout.SetDevReload(true)
+		mux.Handle("GET /static/", http.StripPrefix("/static/", devStaticFiles(d.DevStaticDir)))
+		mux.Handle("GET "+DevReloadPath, devReload(d.DevStaticDir, d.Stop))
+	} else {
+		mux.Handle("GET /static/", http.StripPrefix("/static/", staticFiles()))
+	}
 	return mux
 }
 

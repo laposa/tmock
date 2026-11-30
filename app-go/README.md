@@ -83,6 +83,7 @@ make db-up     # PostgreSQL 17 on localhost:5432, user/password/database "tmock"
 make check     # gofmt check + go vet + go test (DB tests are skipped)
 make test-db   # all tests, including the DB integration tests, against make db-up
 make run       # migrate, seed and serve on http://localhost:3000 (set PORT to change)
+make dev       # the same, with live reload of static/: CSS changes apply in place, JS reloads the page
 make otel-up   # optional: OpenTelemetry Collector on localhost:4318 (make otel-logs to watch)
 make db-down   # stop the containers; make db-reset also deletes the database volume
 ```
@@ -214,6 +215,15 @@ with `-race`).
 clients checked. Before I13, a 32 KB copy buffer per response made it 37 KB per request.
 These are now pooled. The rest is `ReverseProxy` cloning the request, routing and the log line.
 
+**Working on styles** (`make dev`). The binary embeds `static/`, so with `make run` a
+change to `app.css` or `app.js` needs a rebuild. `make dev` serves `static/` from disk
+instead (`DEV_STATIC_DIR=static`) and adds a small script to every page that listens to
+`/dev/reload`: save `app.css` and the open page restyles in place, keeping open dialogs,
+form input and scroll position; save `app.js` (or another file in `static/`) and it
+reloads. Changes to Go code (pages, components) still need a restart; the page reloads by
+itself once the server is back. The live-reload script (`static/dev-reload.js`) is not
+embedded, so production binaries have neither it nor the endpoint.
+
 **UI checks** (I16). Every page and dialog works with the keyboard alone: Tab and
 Shift+Tab move through it, Enter and Space press buttons and switches, Escape closes a
 popover, an "Add Expression" menu or a dialog (asking first when there are unsaved
@@ -322,6 +332,7 @@ Invalid values stop start-up with a list of every problem found. Booleans accept
 | `SESSION_SECRET` | random per process | At least 32 characters (`openssl rand -base64 48`). Without it, sessions end when the server restarts |
 | `TZ` | system | Time zone of the `date` filter in templates |
 | `MIGRATE_ON_START` | `false` | Apply pending migrations before serving; otherwise `serve` refuses to start while any are pending |
+| `DEV_STATIC_DIR` | — | Development only (refused in production): serve `/static/` from this directory (`static`), uncached, with live reload. `make dev` sets it |
 
 **Database**
 

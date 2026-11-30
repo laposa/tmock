@@ -29,6 +29,12 @@ run: build ## Migrate, seed (ADMIN_* from .env) and serve on :3000 (PORT overrid
 build: ## Build bin/tmock
 	$(GO) build -o bin/tmock ./cmd/tmock
 
+.PHONY: dev
+dev: build ## Like run, with live reload: edits to static/ (app.css, app.js) show in the browser without a rebuild
+	bin/tmock migrate
+	bin/tmock seed
+	DEV_STATIC_DIR=static bin/tmock serve
+
 .PHONY: migrate
 migrate: build ## Apply pending database migrations
 	bin/tmock migrate

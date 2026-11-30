@@ -247,10 +247,12 @@ func TestFormSection(t *testing.T) {
 
 func TestCollapsible(t *testing.T) {
 	check(t, "open with meta", Collapsible(CollapsibleProps{Title: "Svc", Meta: "svc", Open: true, Body: []g.Node{g.Text("[t]")}, Attrs: []g.Node{click}}),
-		`<details class="collapsible" open x-on:click="go"><summary class="collapsible__summary"><span class="collapsible__title">Svc</span>`+
+		`<details class="collapsible" open x-on:click="go"><summary class="collapsible__summary">`+
+			`<span class="collapsible__icon" aria-hidden="true">▸</span><span class="collapsible__title">Svc</span>`+
 			`<span class="collapsible__meta">svc</span></summary><div class="collapsible__body">[t]</div></details>`)
 	check(t, "closed", Collapsible(CollapsibleProps{Title: "<Svc>"}),
-		`<details class="collapsible"><summary class="collapsible__summary"><span class="collapsible__title">&lt;Svc&gt;</span></summary>`+
+		`<details class="collapsible"><summary class="collapsible__summary">`+
+			`<span class="collapsible__icon" aria-hidden="true">▸</span><span class="collapsible__title">&lt;Svc&gt;</span></summary>`+
 			`<div class="collapsible__body"></div></details>`)
 }
 

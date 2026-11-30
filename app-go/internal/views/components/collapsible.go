@@ -19,6 +19,9 @@ type CollapsibleProps struct {
 func Collapsible(p CollapsibleProps) g.Node {
 	return h.Details(h.Class("collapsible"), g.If(p.Open, h.Open()), attrs(p.Attrs),
 		h.Summary(h.Class("collapsible__summary"),
+			// A chevron that shows the group opens and closes; it turns when it is open.
+			// Hidden from screen readers, which announce a summary as expanded or collapsed.
+			h.Span(h.Class("collapsible__icon"), h.Aria("hidden", "true"), g.Text("▸")),
 			h.Span(h.Class("collapsible__title"), g.Text(p.Title)),
 			g.If(p.Meta != "", h.Span(h.Class("collapsible__meta"), g.Text(p.Meta))),
 		),

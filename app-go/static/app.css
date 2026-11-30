@@ -777,6 +777,20 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
 
 .collapsible[open] > .collapsible__summary { color: var(--color-link); }
 
+/* Points right when closed, down when open. */
+.collapsible__icon {
+  display: inline-block;
+  width: 1em;
+  text-align: center;
+  transition: transform 0.2s;
+}
+
+.collapsible[open] > .collapsible__summary > .collapsible__icon { transform: rotate(90deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .collapsible__icon { transition: none; }
+}
+
 .collapsible__meta { font-size: var(--font-size-small); font-weight: normal; color: var(--color-text-muted); }
 
 .collapsible__body { padding-bottom: var(--space-3); }

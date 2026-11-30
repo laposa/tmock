@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -41,6 +43,11 @@ type Config struct {
 
 	MigrateOnStart bool // MIGRATE_ON_START
 	Admin          Admin
+
+	// DevStaticDir (DEV_STATIC_DIR) serves /static/ from this directory instead of the
+	// embedded copy, and reloads the browser's styles when a file in it changes: for
+	// working on app.css and app.js without rebuilding. Development only.
+	DevStaticDir string
 }
 
 // OTLP is the log-export configuration (spec §2.4.6), from the standard OTEL_* variables.
@@ -146,6 +153,20 @@ func Load(lookup Lookup) (Config, error) {
 	c.Admin.Name = p.string("ADMIN_NAME", "Admin")
 	c.Admin.Email, _ = p.get("ADMIN_EMAIL")
 	c.Admin.Password, _ = p.get("ADMIN_PASSWORD")
+
+	if dir, ok := p.get("DEV_STATIC_DIR"); ok {
+		switch {
+		case c.Production():
+			p.problem("DEV_STATIC_DIR", "is for development only and must not be set when TMOCK_ENV=production")
+		default:
+			// The app-go/static directory, which has app.css: a typo would otherwise serve
+			// every asset as 404.
+			if _, err := os.Stat(filepath.Join(dir, "app.css")); err != nil {
+				p.problem("DEV_STATIC_DIR", fmt.Sprintf("must be the static directory (app-go/static), which has app.css; %q has none", dir))
+			}
+			c.DevStaticDir = dir
+		}
+	}
 
 	if len(p.problems) > 0 {
 		return Config{}, &Error{Problems: p.problems}

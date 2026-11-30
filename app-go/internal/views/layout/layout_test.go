@@ -100,3 +100,16 @@ func TestHead(t *testing.T) {
 		t.Errorf("scripts\n got %v\nwant %v", got, want)
 	}
 }
+
+// DEV_STATIC_DIR adds the live-reload script after the others; without it there is none.
+func TestDevReloadScript(t *testing.T) {
+	if strings.Contains(render(t, Bare(BareProps{})), DevReloadScript) {
+		t.Error("live-reload script without DEV_STATIC_DIR")
+	}
+	SetDevReload(true)
+	defer SetDevReload(false)
+	html := render(t, Page(Props{Title: "x"}))
+	if !strings.Contains(html, `<script src="/static/`+static.Alpine+`" defer></script><script src="/static/dev-reload.js" defer></script>`) {
+		t.Errorf("live-reload script missing or misplaced: %s", html)
+	}
+}

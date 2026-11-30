@@ -494,6 +494,19 @@ configuration can be reused with few edits.
 | `OTEL_BLRP_EXPORT_TIMEOUT` | `30000` | Total time in ms for one batch, including retries |
 | `MIGRATE_ON_START` | `false` | Run migrations before serving. When `false`, `serve` refuses to start while migrations are pending |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `Admin`, —, — | Used by `tmock seed` only; email and password required |
+| `DEV_STATIC_DIR` | — | Development only (refused when `TMOCK_ENV=production`; must contain `app.css`): `/static/` is served from this directory, uncached, and pages get live reload (below). Added after I16 |
+
+Found after I16 (live reload for styles): with `DEV_STATIC_DIR` (`make dev`), the UI adds
+`static/dev-reload.js` to every page, after the other scripts. It listens to
+`GET /dev/reload`, a server-sent-events stream that polls the directory every 250 ms
+(standard library only, no file-watcher dependency): when only stylesheets changed it
+sends `css` and the page loads them again under a new URL and drops the old ones once the
+new ones have loaded, so the page keeps its state; for any other file it sends `reload`.
+When the stream comes back after a server restart, the page reloads. The stream ends
+when the server shuts down, so it does not hold up the drain. The script is not in
+`go:embed`, and the route exists only in this mode, so production is unchanged; CSP is
+unchanged too (a same-origin script and `EventSource`). Start-up logs a warning while it
+is on.
 
 ---
 
@@ -1610,6 +1623,9 @@ Every bullet is an acceptance item for its iteration.
   editor) | Method | Path | Condition | Code | Headers ("Show Headers" with a JSON popover;
   clicking opens the editor scrolled to the headers) | Body ("Show Body" with a popover of the
   first 255 characters; clicking opens the editor scrolled to the body).
+- Found after I16: each group's name has a chevron (▸, turned down while open), so it is
+  visible that the name opens and closes the group; the assignment modal (C6) has the same
+  groups (`components.Collapsible`).
 - SC2 "Add Scenario" → the editor with empty fields.
 - SC3 Editor fields:
   - Name; Service (a select of services by name).
