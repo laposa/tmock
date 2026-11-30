@@ -1990,6 +1990,13 @@ manually and on pushes to `master`, runs `go vet`, `go test` (with a PostgreSQL 
 and pushes `laposa/tmock:go-<yymmdd>.<sha>`. The existing `build.yaml` and its tags are untouched
 until the legacy app is deleted.
 
+Found in I17: approved as **test only**, without publishing. `build-go.yaml` runs on pull
+requests and pushes to `master` that touch `app-go/` (and on demand): gofmt, `go vet` and
+`go test ./...` with Go 1.27.4 against a PostgreSQL 17 service container
+(`TMOCK_TEST_DATABASE_URL` set, so the DB and e2e tests run), and in a second job builds the
+image (logging in to `dhi.io` with the existing `DOCKERHUB_*` secrets) and runs
+`tmock help` in it. Pushing images is a later step.
+
 ### 13.3 Cutover
 
 1. Create a new, empty database for the Go app. Deploy the image; run `migrate` and `seed`.
@@ -2452,4 +2459,4 @@ Update this table as issues are created and closed.
 | I14 | OpenAPI and swagger | #63 | In progress | hand-written `openapi/openapi.json` (29 operations); `/swagger` loads swagger-ui-dist 5.36.0 from jsDelivr with SRI, CSP adds only those files and the inline script's hash; route-coverage test via `api.Mux` recorder and `api.RegisterHealth`; "Try it out" verified in Chromium with a session from `POST /api/auth/login` |
 | I15 | Legacy import | #64 | In progress | `tmock import-legacy` (`--legacy-dsn` or `LEGACY_DATABASE_URL`, `--dry-run`); `internal/legacyimport` (read in one read-only snapshot, convert with the API's validators, report) and `store.Importer` (one transaction, tables locked, refuses a non-empty target); legacy condition semantics (first predicate only) recorded in §13.1; production copy: 2 issues; legacy token verified with the client-token `PATCH` |
 | I16 | Hardening and polish | #67 | In progress | keyboard: focus kept after swaps (`app.js`, `data-autofocus`, `builder.FocusAfter`), confirm dialog focuses Cancel, Escape on popovers and the Add Expression menu; toasts pause on hover/focus; WCAG AA colour tokens (axe clean, light and dark); `components.LoadingBar` and busy buttons; error toasts by status and "Correct the N highlighted fields"; empty Scenarios page points to Services; README configuration reference. Security proposals P1–P3 and the login rate limit postponed |
-| I17 | Packaging and cutover (M3) | | Planned | |
+| I17 | Packaging and cutover (M3) | #69 | In progress | image 24.5 MB (built in I15's follow-up); `app-go/e2e` smoke test (binary + test DB, UI login, service/scenario/client, assignment, proxy `x-tmock-*`, OTLP event with the request's trace id at a fake collector; ~6 s); `build-go.yaml` test-only (no push); README "Deployment and migration" (running, TLS and client-IP headers, migrations, replicas, OTel collector example, cutover steps, user-facing changes); verified in the container: migrate, seed, import, login, proxy, `TZ=Europe/Dublin` (GMT vs UTC) |
