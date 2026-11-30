@@ -301,6 +301,11 @@ failures do not record the email that was tried.
 A test in `internal/logx` runs a login, a token `PATCH` and a proxied request through a capturing
 handler and fails if any of these values appears in a record.
 
+Found in the review after I17: upstream URLs, `SERVICES_UPSTREAM_OVERRIDES` targets and the
+OTLP endpoint may carry credentials (`user:password@`); they are logged through
+`logx.RedactURL`, which masks the password, and a value that does not parse is not shown at
+all. Config errors about an override entry no longer quote the entry.
+
 #### 2.4.4 Trace context
 
 tmock does not create spans (tracing is in §14), but it keeps log records correlatable with the
@@ -612,6 +617,11 @@ Unique and foreign-key violations (SQLSTATE `23505`, `23503`) are mapped to type
 `internal/app` turns into `409` and `400` respectively.
 
 ---
+
+Found in the review after I17: updates of a scenario and of a service are a read-modify-write
+too, and now run as `store.Scenarios.Modify` / `store.Services.Modify`: the row is read
+`FOR UPDATE`, the patch is applied and validated, and the result written in one transaction,
+so a rename and another change sent at the same moment both stay (as for clients, I07).
 
 ## 6. REST API
 
@@ -1142,6 +1152,19 @@ response. The content-type fallback looks at the rendered body. A status without
     and 55 allocations (37 KB before). The rest is the request clone in `ReverseProxy`,
     routing and the log line; none of it stands out.
 
+Found in the review after I17:
+
+- The proxy routes `/api/proxy/{service}/{rest}` itself instead of with an `http.ServeMux`,
+  which answered every path that was not clean with a redirect. `a//b` and `a/./b` now reach
+  the upstream as sent; a `..` segment (also `%2e%2e`) is refused with `400`, since it could
+  climb out of the upstream's base path.
+- Credentials in an upstream URL (`https://user:pass@host`) are sent as
+  `Authorization: Basic`, as the legacy proxy did, unless the client sent an
+  `Authorization` of its own. They are never in the request line, and logs mask them.
+- An upgrade (WebSocket, `101`) is logged as `101` (ReverseProxy writes it to the hijacked
+  connection itself, so the recorder never saw it), and an error while copying the upgraded
+  stream is neither an upstream failure nor answered with a `502` on the hijacked connection.
+
 ### 7.8 Upstream response modification
 
 - **No scenario:** status, headers and body pass through unchanged and streamed. The response gets
@@ -1311,6 +1334,12 @@ clock, structurally, in `liquid_test.go`. Error cases give the expected message.
   "wrong password" return the same `401` message, and both paths take similar time (a dummy hash
   is computed for unknown emails).
 
+Found in the review after I17: the re-hash on login is a compare-and-swap
+(`store.Users.ReplacePasswordHash`, `… WHERE password_hash = <the hash just verified>`), so
+a password changed during the slow hashing is not overwritten with a hash of the old one.
+`tmock seed` checks `ADMIN_EMAIL` and `ADMIN_PASSWORD` by the rules of the Accounts page
+(`app.CheckFirstAdmin`: a bare email address, 8–1024 characters).
+
 ### 9.2 Sessions
 
 - Cookie `tmock_session` holds 32 random bytes, base64url-encoded. Attributes: `HttpOnly`,
@@ -1334,6 +1363,13 @@ clock, structurally, in `liquid_test.go`. Error cases give the expected message.
 - Together with `SameSite=Lax` cookies, this replaces CSRF tokens entirely: no token endpoint, no
   hidden form fields, no `X-CSRF-Token` header.
 - Rejected requests get `403`.
+
+Found in the review after I17: the server has no `ReadTimeout`, so that proxy uploads can
+stream, which let a client hold a dashboard or REST connection open forever by sending its
+body slowly, without logging in. Non-proxy requests that can carry a body (any method but
+`GET`, `HEAD`, `OPTIONS`) now get 30 s to send it (`httpx.BodyReadDeadline`,
+`server.DefaultBodyReadTimeout`); the proxy is not limited, and neither are `GET` streams
+such as the live reload.
 
 ### 9.4 Security headers
 

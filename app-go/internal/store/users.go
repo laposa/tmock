@@ -134,14 +134,17 @@ func (r *Users) CountAdmins(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// SetPasswordHash replaces a user's password hash, for example after a re-hash on login
-// (spec §9.1). It returns ErrNotFound if the user does not exist.
-func (r *Users) SetPasswordHash(ctx context.Context, id int64, hash string) error {
-	res, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, id, hash)
+// ReplacePasswordHash stores hash as the user's password hash, but only while the
+// stored one is still old, and reports whether it did. Login upgrades a hash this way
+// (a re-hash takes a while): a password changed meanwhile must not be overwritten with
+// a hash of the old one. An unknown id is not replaced either.
+func (r *Users) ReplacePasswordHash(ctx context.Context, id int64, old, hash string) (bool, error) {
+	res, err := r.db.ExecContext(ctx, `UPDATE users SET password_hash = $3 WHERE id = $1 AND password_hash = $2`, id, old, hash)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return oneRow(res)
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // UserFields are the columns an update sets. An empty PasswordHash keeps the password.

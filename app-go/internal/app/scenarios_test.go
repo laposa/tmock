@@ -2,10 +2,12 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/laposa/tmock/app-go/internal/app"
@@ -345,5 +347,39 @@ func TestUpdateScenarioWithLegacyReservedHeader(t *testing.T) {
 	} {
 		_, err = a.UpdateScenario(ctx, ann, s.ID, app.ScenarioPatch{ResponseHeaders: httpx.Some(h)})
 		appErr(t, err, app.KindInvalid)
+	}
+}
+
+// Review after I17: a rename and a body change of one scenario sent at the same time
+// both stay; neither update overwrites the other's field with the value it read.
+func TestUpdateScenarioConcurrent(t *testing.T) {
+	t.Parallel()
+	a, _ := newScenarioApp(t)
+	ctx := context.Background()
+	s, err := a.CreateScenario(ctx, ann, app.ScenarioInput{Service: "svc", Name: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 {
+		name, body := fmt.Sprintf("s-%d", i), fmt.Sprintf("b-%d", i)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, err := a.UpdateScenario(ctx, ann, s.ID, app.ScenarioPatch{Name: httpx.Some(name)}); err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := a.UpdateScenario(ctx, ann, s.ID, app.ScenarioPatch{ResponseBody: httpx.Some(body)}); err != nil {
+				t.Error(err)
+			}
+		}()
+		wg.Wait()
+		got, _ := a.GetScenario(ctx, s.ID)
+		if got.Name != name || got.ResponseBody == nil || *got.ResponseBody != body {
+			t.Fatalf("round %d: name %q, body %v; an update was lost", i, got.Name, got.ResponseBody)
+		}
 	}
 }

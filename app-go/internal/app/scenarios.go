@@ -154,11 +154,26 @@ func (a *App) UpdateScenario(ctx context.Context, actor Actor, id int64, p Scena
 		return Scenario{}, Invalid(v.Details())
 	}
 
-	cur, err := a.scenarios.Get(ctx, id)
-	if err != nil {
-		return Scenario{}, StoreError(err, scenarioNotFound(id), nil)
+	// Read, merge and write with the row locked: two updates at once must not lose one.
+	var d scenarioDraft
+	s, err := a.scenarios.Modify(ctx, id, func(cur store.Scenario) (store.ScenarioFields, error) {
+		return a.patchedScenario(ctx, cur, p, &d)
+	})
+	var appErr *Error
+	if errors.As(err, &appErr) {
+		return Scenario{}, err // validation, or the new service does not exist
 	}
-	d := scenarioDraft{
+	if err != nil {
+		return Scenario{}, StoreError(err, scenarioNotFound(id), scenarioNameTaken(d.Name, d.Service))
+	}
+	a.scenarioChanged(ctx, actor, logx.ActionUpdate, s)
+	return scenarioFromStore(s), nil
+}
+
+// patchedScenario is cur with patch p applied, normalised and validated (scenarioFields);
+// d receives the draft, for the messages of a failed write.
+func (a *App) patchedScenario(ctx context.Context, cur store.Scenario, p ScenarioPatch, d *scenarioDraft) (store.ScenarioFields, error) {
+	*d = scenarioDraft{
 		Service:          cur.ServicePath,
 		Name:             cur.Name,
 		RequestMethod:    cur.RequestMethod,
@@ -189,17 +204,7 @@ func (a *App) UpdateScenario(ctx context.Context, actor Actor, id int64, p Scena
 	if b, ok := p.SkipProxy.Get(); ok {
 		d.SkipProxy = b
 	}
-	f, err := a.scenarioFields(ctx, &d)
-	if err != nil {
-		return Scenario{}, err
-	}
-	s, err := a.scenarios.Update(ctx, id, f)
-	if err != nil {
-		// NotFound when the scenario was deleted since it was read.
-		return Scenario{}, StoreError(err, scenarioNotFound(id), scenarioNameTaken(d.Name, d.Service))
-	}
-	a.scenarioChanged(ctx, actor, logx.ActionUpdate, s)
-	return scenarioFromStore(s), nil
+	return a.scenarioFields(ctx, d)
 }
 
 // withoutLegacyReserved returns h without the reserved response headers

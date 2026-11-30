@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -8,11 +9,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -524,18 +527,114 @@ func TestForeignTmockHeadersDropped(t *testing.T) {
 	}
 }
 
-// Requests the proxy's mux answers itself (the redirect to a clean path) are logged too.
-func TestRedirectIsLogged(t *testing.T) {
+// Review after I17: the path reaches the upstream as sent, "//" and "/./" included (a
+// ServeMux would answer them with a redirect); only ".." is refused, and that is logged.
+func TestPathsAreNotCleaned(t *testing.T) {
+	up, ch := echoUpstream(t)
 	logs, logger := logxtest.New()
-	p := New(Options{Catalog: services("svc", "http://upstream.invalid"), Logger: logger})
-	rec := do(p, "GET", "/api/proxy/svc//x", nil)
-	// 307, so a redirected POST keeps its method and body.
-	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "/api/proxy/svc/x" {
-		t.Fatalf("status %d, Location %q", rec.Code, rec.Header().Get("Location"))
+	p := New(Options{Catalog: services("svc", up.URL+"/base"), Logger: logger})
+	for target, want := range map[string]string{
+		"/api/proxy/svc/a//b":   "/base/a//b",
+		"/api/proxy/svc/a/./b":  "/base/a/./b",
+		"/api/proxy/svc//x?q=1": "/base//x?q=1",
+	} {
+		rec := do(p, "POST", target, strings.NewReader("body"))
+		if rec.Code != http.StatusCreated {
+			t.Errorf("%s: status %d", target, rec.Code)
+			continue
+		}
+		if got := (<-ch).RequestURI; got != want {
+			t.Errorf("%s: upstream got %q, want %q", target, got, want)
+		}
+	}
+	for _, target := range []string{"/api/proxy/svc/../x", "/api/proxy/svc/a/../../b", "/api/proxy/svc/%2e%2e/x", "/api/proxy/../svc/x"} {
+		before := len(logs.Events(logx.EventProxyRequest))
+		if rec := do(p, "GET", target, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", target, rec.Code)
+		}
+		ev := logs.Events(logx.EventProxyRequest)
+		if len(ev) != before+1 || ev[len(ev)-1].Attrs[logx.AttrHTTPStatusCode] != "400" {
+			t.Errorf("%s: not logged as 400: %+v", target, ev)
+		}
+	}
+	select {
+	case got := <-ch:
+		t.Errorf("a refused path reached the upstream: %q", got.RequestURI)
+	default:
+	}
+}
+
+// Review after I17: credentials in the upstream URL are sent as Basic auth, unless the
+// client sent an Authorization of its own; they are never in the request line.
+func TestUpstreamCredentials(t *testing.T) {
+	up, ch := echoUpstream(t)
+	u, _ := url.Parse(up.URL)
+	u.User = url.UserPassword("svc", "s3cret")
+	p := New(Options{Catalog: services("svc", u.String()), Logger: slog.New(slog.DiscardHandler)})
+
+	do(p, "GET", "/api/proxy/svc/x", nil)
+	got := <-ch
+	if user, pass, ok := (&http.Request{Header: got.Header}).BasicAuth(); !ok || user != "svc" || pass != "s3cret" {
+		t.Errorf("Authorization %q", got.Header.Get("Authorization"))
+	}
+	if strings.Contains(got.RequestURI, "s3cret") {
+		t.Errorf("credentials in the request line: %q", got.RequestURI)
+	}
+	do(p, "GET", "/api/proxy/svc/x", nil, "Authorization", "Bearer client")
+	if got := (<-ch).Header.Get("Authorization"); got != "Bearer client" {
+		t.Errorf("the client's Authorization was replaced: %q", got)
+	}
+}
+
+// Review after I17: an upgrade (WebSocket) is logged as 101, not 200, and is not an
+// upstream failure.
+func TestUpgradeIsLogged(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = brw.Flush()
+		buf := make([]byte, 4)
+		if _, err := io.ReadFull(brw, buf); err == nil {
+			_, _ = conn.Write(buf) // echo one message
+		}
+	}))
+	defer up.Close()
+	logs, logger := logxtest.New()
+	srv := httptest.NewServer(New(Options{Catalog: services("svc", up.URL), Logger: logger}))
+	defer srv.Close()
+
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprint(conn, "GET /api/proxy/svc/ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade: %v %v", resp, err)
+	}
+	_, _ = conn.Write([]byte("ping"))
+	echo := make([]byte, 4)
+	if _, err := io.ReadFull(br, echo); err != nil || string(echo) != "ping" {
+		t.Errorf("echo %q, %v", echo, err)
+	}
+	conn.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for len(logs.Events(logx.EventProxyRequest)) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
 	}
 	ev := logs.Events(logx.EventProxyRequest)
-	if len(ev) != 1 || ev[0].Attrs[logx.AttrHTTPStatusCode] != "307" {
-		t.Errorf("events: %+v", logs.All())
+	if len(ev) != 1 || ev[0].Attrs[logx.AttrHTTPStatusCode] != "101" {
+		t.Errorf("proxy request events: %+v", ev)
+	}
+	if f := logs.Events(logx.EventUpstreamFailed); len(f) != 0 {
+		t.Errorf("an upgrade was logged as an upstream failure: %+v", f)
 	}
 }
 

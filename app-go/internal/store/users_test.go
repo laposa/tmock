@@ -56,14 +56,22 @@ func TestUsers(t *testing.T) {
 		t.Errorf("CountAdmins: %d, %v", n, err)
 	}
 
-	if err := users.SetPasswordHash(ctx, bob.ID, "h3"); err != nil {
-		t.Fatal(err)
+	cur, _ := users.Get(ctx, bob.ID)
+	if ok, err := users.ReplacePasswordHash(ctx, bob.ID, cur.PasswordHash, "h3"); !ok || err != nil {
+		t.Fatalf("ReplacePasswordHash: %v, %v", ok, err)
 	}
 	if got, _ := users.Get(ctx, bob.ID); got.PasswordHash != "h3" {
-		t.Errorf("hash after SetPasswordHash: %q", got.PasswordHash)
+		t.Errorf("hash after ReplacePasswordHash: %q", got.PasswordHash)
 	}
-	if err := users.SetPasswordHash(ctx, bob.ID+100, "h"); !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("SetPasswordHash on unknown id: %v", err)
+	// The stored hash changed meanwhile (a password reset): left alone.
+	if ok, err := users.ReplacePasswordHash(ctx, bob.ID, cur.PasswordHash, "h4"); ok || err != nil {
+		t.Errorf("replace a changed hash: %v, %v", ok, err)
+	}
+	if got, _ := users.Get(ctx, bob.ID); got.PasswordHash != "h3" {
+		t.Errorf("a changed hash was overwritten: %q", got.PasswordHash)
+	}
+	if ok, err := users.ReplacePasswordHash(ctx, bob.ID+100, "h3", "h"); ok || err != nil {
+		t.Errorf("unknown id: %v, %v", ok, err)
 	}
 }
 

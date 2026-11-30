@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/laposa/tmock/app-go/internal/logx"
 )
 
 // Config is the validated configuration. It holds secrets: never log it as a whole.
@@ -356,11 +358,11 @@ func (p *parser) overrides() map[string]string {
 		path, target = strings.TrimSpace(path), strings.TrimSpace(target)
 		switch {
 		case !ok:
-			p.problem(key, fmt.Sprintf("entry %d (%q) must look like <service-path>::<upstream-url>", i+1, entry))
+			p.problem(key, fmt.Sprintf("entry %d must look like <service-path>::<upstream-url>", i+1))
 		case !servicePath.MatchString(path):
 			p.problem(key, fmt.Sprintf("entry %d: service path %q may contain only letters, digits, '.', '_' and '-'", i+1, path))
 		case !isHTTPURL(target):
-			p.problem(key, fmt.Sprintf("entry %d: %q is not an absolute http or https URL", i+1, target))
+			p.problem(key, fmt.Sprintf("entry %d: %q is not an absolute http or https URL", i+1, logx.RedactURL(target)))
 		case out[path] != "":
 			p.problem(key, fmt.Sprintf("service path %q is listed twice", path))
 		default:

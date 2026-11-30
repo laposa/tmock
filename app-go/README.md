@@ -355,6 +355,10 @@ Invalid values stop start-up with a list of every problem found. Booleans accept
 | `SERVICES_API_KEY` | — | Sent as `Apikey` with every upstream request (spec §9.7 P1 discusses limiting it) |
 | `SERVICES_UPSTREAM_OVERRIDES` | — | `path::url,path::url`: upstream URLs that replace the stored ones |
 
+An upstream URL may carry credentials (`https://user:pass@api.example.com`): the proxy sends
+them as Basic auth unless the client sent an `Authorization` header of its own, and logs
+show them masked.
+
 **Logging and OpenTelemetry** (spec §2.4)
 
 | Variable | Default | Meaning |

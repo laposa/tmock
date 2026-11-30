@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/laposa/tmock/app-go/internal/app"
 	"github.com/laposa/tmock/app-go/internal/config"
 	"github.com/laposa/tmock/app-go/internal/db"
 	"github.com/laposa/tmock/app-go/internal/logx"
@@ -67,14 +68,21 @@ func seed(ctx context.Context, logger *slog.Logger, pool *sql.DB, admin config.A
 		return nil
 	}
 
+	// The same rules as for a user created in the app: a password the Accounts page
+	// would refuse (shorter than 8 characters) or an email it would refuse is an error.
 	var problems []string
-	if admin.Email == "" {
+	details := app.CheckFirstAdmin(admin.Email, admin.Password)
+	switch {
+	case admin.Email == "":
 		problems = append(problems, "ADMIN_EMAIL is required to create the first admin")
-	} else if !strings.Contains(admin.Email, "@") {
-		problems = append(problems, "ADMIN_EMAIL must be an email address")
+	case details["email"] != "":
+		problems = append(problems, "ADMIN_EMAIL "+details["email"])
 	}
-	if admin.Password == "" {
+	switch {
+	case admin.Password == "":
 		problems = append(problems, "ADMIN_PASSWORD is required to create the first admin")
+	case details["password"] != "":
+		problems = append(problems, "ADMIN_PASSWORD "+details["password"])
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("cannot create the first admin: %s", strings.Join(problems, "; "))

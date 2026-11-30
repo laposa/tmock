@@ -91,15 +91,28 @@ func New(opts Options) *Proxy {
 		// nearly 90% of what a passthrough request allocates (found in I13, bench_test.go).
 		BufferPool: copyBuffers,
 	}
-	// The proxy receives the path as sent (internal/server), so it routes with a mux of
-	// its own, which cleans paths such as /api/proxy/../x by redirecting.
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/proxy/{service}", p.serve)
-	mux.HandleFunc("/api/proxy/{service}/{rest...}", p.serve)
-	mux.HandleFunc("/api/proxy/", p.serve) // no service name: 404
-	// CORS applies to every proxy response, mocked or not; preflights never reach the mux.
-	p.handler = httpx.ProxyCORS(opts.CORSAllowedOrigins, mux)
+	// CORS applies to every proxy response, mocked or not; preflights never reach route.
+	p.handler = httpx.ProxyCORS(opts.CORSAllowedOrigins, http.HandlerFunc(p.route))
 	return p
+}
+
+// route reads the service and the rest of the path from /api/proxy/{service}/{rest} and
+// serves the request (spec §7.1). The proxy receives the path as sent (internal/server)
+// and does not clean it, so "a//b" and "a/./b" reach the upstream as sent (an http.ServeMux
+// would answer them with a redirect; review after I17). A ".." segment, also encoded,
+// could climb out of the upstream's base path, and is refused with 400.
+func (p *Proxy) route(w http.ResponseWriter, r *http.Request) {
+	after, _ := strings.CutPrefix(r.URL.Path, "/api/proxy/")
+	for seg := range strings.SplitSeq(after, "/") {
+		if seg == ".." {
+			plain(w, http.StatusBadRequest, "Bad Request: the path must not contain \"..\" segments")
+			return
+		}
+	}
+	service, rest, _ := strings.Cut(after, "/")
+	r.SetPathValue("service", service)
+	r.SetPathValue("rest", rest)
+	p.serve(w, r)
 }
 
 // copyBufferSize is the size of the buffers ReverseProxy copies response bodies with
@@ -152,6 +165,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(context.WithValue(r.Context(), exchangeKey{}, ex))
 	defer func() {
 		status := rec.status()
+		if ex.upgraded && rec.code == 0 {
+			// ReverseProxy writes the 101 to the hijacked connection itself.
+			status = http.StatusSwitchingProtocols
+		}
 		v := recover()
 		if v != nil && v != http.ErrAbortHandler && rec.code == 0 {
 			// httpx.Recover, outside the proxy, answers 500 for a panic before the
@@ -171,10 +188,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // exchange is the request-scoped state of one proxy request. The snapshot it points into
 // is shared and must not be modified.
 type exchange struct {
-	service *catalog.Service
-	rest    string // the escaped path after /api/proxy/{service}/, without the leading /
-	sel     selection
-	failure error // the upstream error, if the upstream call failed
+	service  *catalog.Service
+	rest     string // the escaped path after /api/proxy/{service}/, without the leading /
+	sel      selection
+	failure  error // the upstream error, if the upstream call failed
+	upgraded bool  // the upstream answered 101 Switching Protocols
 }
 
 type exchangeKey struct{}
@@ -264,6 +282,13 @@ func (p *Proxy) rewrite(pr *httputil.ProxyRequest) {
 	// It must never reach an upstream: any user can point a service at a server of their
 	// own and collect the sessions of whoever follows a link to it (spec §7.7).
 	httpx.RemoveCookie(h, httpx.SessionCookieName)
+	// Credentials in the upstream URL (https://user:pass@host) are sent as Basic auth, as
+	// the legacy proxy did, unless the client sent an Authorization of its own (review
+	// after I17); out.URL.User above is cleared, so they are never in the request line.
+	if u := target.User; u != nil && h.Get("Authorization") == "" {
+		pass, _ := u.Password()
+		out.SetBasicAuth(u.Username(), pass)
+	}
 	if p.opts.APIKey != "" {
 		h.Set("Apikey", p.opts.APIKey)
 	}
@@ -307,6 +332,9 @@ func joinQuery(base, req string) string {
 // only the x-tmock-* headers set.
 func (p *Proxy) modifyResponse(resp *http.Response) error {
 	ex := exchangeFrom(resp.Request)
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		ex.upgraded = true // ReverseProxy hijacks the client's connection next
+	}
 	// Nor may an upstream set or clear the dashboard's session (spec §7.8).
 	httpx.RemoveSetCookie(resp.Header, httpx.SessionCookieName)
 	if ex.sel.scenario == nil {
@@ -321,6 +349,12 @@ func (p *Proxy) modifyResponse(resp *http.Response) error {
 // upstreamFailed answers 502 when the upstream cannot be reached (connection refused,
 // DNS, timeout; spec §7.7).
 func (p *Proxy) upstreamFailed(w http.ResponseWriter, r *http.Request, err error) {
+	if ex := exchangeFrom(r); ex != nil && ex.upgraded {
+		// The upstream answered 101 and the client's connection was handed over: an error
+		// now is copying the upgraded stream (usually a client that went away). There is
+		// no response to write, and the upstream did not fail.
+		return
+	}
 	if ex := exchangeFrom(r); ex != nil && r.Context().Err() == nil {
 		ex.failure = err // a client that went away is not an upstream failure
 	}

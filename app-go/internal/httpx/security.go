@@ -3,6 +3,7 @@ package httpx
 import (
 	"net/http"
 	"strings"
+	"time"
 )
 
 // CSP is the Content-Security-Policy of API and UI responses (spec §9.4).
@@ -183,4 +184,20 @@ func (p *statusProbe) Write(b []byte) (int, error) {
 		p.code = http.StatusOK
 	}
 	return len(b), nil
+}
+
+// BodyReadDeadline gives a request that can carry a body (any method but GET, HEAD and
+// OPTIONS) d to send it: reading the body after that fails, and the connection is closed.
+// It sets the connection's read deadline, which the server resets for the next request.
+// GET requests, such as the live-reload stream, are not limited. Writers that cannot
+// set a deadline (tests) are left alone.
+func BodyReadDeadline(d time.Duration, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(d))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
