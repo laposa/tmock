@@ -9,7 +9,7 @@ import (
 
 // registerScenarios adds the scenario endpoints of spec §6.4 (guard: user). {id} is the
 // scenario's numeric id, written canonically (httpx.PathID).
-func (a *API) registerScenarios(mux *http.ServeMux) {
+func (a *API) registerScenarios(mux Mux) {
 	user := func(h http.HandlerFunc) http.Handler { return a.sessions.RequireUser(h) }
 	mux.Handle("GET /api/scenario", user(a.listScenarios))
 	mux.Handle("POST /api/scenario", user(a.createScenario))

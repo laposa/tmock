@@ -10,7 +10,7 @@ import (
 
 // registerUsers adds the user endpoints of spec §6.4: the profile for every user, the
 // rest for admins.
-func (a *API) registerUsers(mux *http.ServeMux) {
+func (a *API) registerUsers(mux Mux) {
 	user := func(h http.HandlerFunc) http.Handler { return a.sessions.RequireUser(h) }
 	admin := func(h http.HandlerFunc) http.Handler { return a.sessions.RequireAdmin(h) }
 	mux.Handle("GET /api/user/profile", user(a.me))
