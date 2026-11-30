@@ -34,7 +34,8 @@ func parseImportArgs(args []string, env config.Lookup) (importOptions, error) {
 		return o, err
 	}
 	if fs.NArg() > 0 {
-		return o, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+		// Not quoted: it may be a DSN with a password, given without --legacy-dsn.
+		return o, errors.New("unexpected argument; the DSN goes after --legacy-dsn")
 	}
 	if o.legacyDSN == "" {
 		o.legacyDSN, _ = env(legacyDSNEnv)
@@ -50,18 +51,20 @@ func importLegacy(ctx context.Context, logger *slog.Logger, pool *sql.DB, o impo
 	if err := requireSchema(ctx, pool); err != nil {
 		return err
 	}
-	legacy, err := db.Open(ctx, o.legacyDSN)
+	legacy, err := db.OpenFrom(ctx, o.legacyDSN, "--legacy-dsn (or "+legacyDSNEnv+")")
 	if err != nil {
 		return fmt.Errorf("legacy database: %w", err)
 	}
 	defer legacy.Close()
 
 	res, err := legacyimport.Run(ctx, legacy, store.NewImporter(pool), o.dryRun, logger)
-	if errors.Is(err, store.ErrNotEmpty) {
-		return fmt.Errorf("nothing imported: %w", err)
+	if err != nil && res.Read == (legacyimport.Counts{}) {
+		return err // reading the legacy database failed: there is nothing to report
 	}
+	// Also when the write failed: the issues may explain why.
+	werr := legacyimport.WriteReport(out, res)
 	if err != nil {
-		return err
+		return fmt.Errorf("nothing imported: %w", err) // the write is one transaction
 	}
-	return legacyimport.WriteReport(out, res)
+	return werr
 }

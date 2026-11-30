@@ -1854,7 +1854,14 @@ Found in I15:
   `CACHE_TTL` (the command cannot invalidate its catalog).
 - The DSN may also come from `LEGACY_DATABASE_URL`, so the password stays out of the shell
   history and the process list. The report is printed on stdout after the log lines; every
-  issue is also logged (`tmock.import.issue`). The legacy tokens never appear in either.
+  issue is also logged (`tmock.import.issue`). Neither ever quotes a token, a header value,
+  a body, a request condition or a regex pattern (§2.4.3): parse errors give only their
+  position, a bad regex only its RE2 error code (found in the review after I15). When the
+  write fails, the report is still printed ("Would have imported (nothing written)"), and
+  the issues are logged before the write. A DSN given without `--legacy-dsn` is not echoed;
+  a failed legacy connection names `--legacy-dsn` (`db.OpenFrom`). Renamed duplicates are
+  kept unique and within 255 characters (` (legacy <id>, 2)` …), and a clean service path
+  wins over one with white space that trims to it.
 - The production copy of 30 Nov 2026 (14 services, 92 scenarios, 13 clients, 5 assignments,
   one token) imports with two issues: a response header with an empty name (dropped) and the
   request condition `t` (not an expression; dropped). The legacy token works with the

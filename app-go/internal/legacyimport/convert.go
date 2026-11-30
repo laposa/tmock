@@ -1,7 +1,9 @@
 package legacyimport
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -82,6 +84,11 @@ func (c *converter) add(entity, id, format string, args ...any) {
 func (c *converter) services(in []Service) map[string]store.ServiceFields {
 	out := map[string]store.ServiceFields{}
 	taken := map[string]bool{}
+	// Paths without white space first: when " a" and "a" both exist, "a" keeps its path.
+	in = slices.Clone(in)
+	slices.SortStableFunc(in, func(a, b Service) int {
+		return cmpBool(strings.TrimSpace(a.Path) != a.Path, strings.TrimSpace(b.Path) != b.Path)
+	})
 	for _, s := range in {
 		f := store.ServiceFields{
 			Path:        strings.TrimSpace(s.Path),
@@ -125,24 +132,27 @@ func (c *converter) scenarios(in []Scenario, services map[string]store.ServiceFi
 			c.add(EntityScenario, id, "not imported: the name %q is not 1–%d characters", s.Name, maxName)
 			continue
 		}
-		if names[[2]string{svc.Path, name}] {
-			renamed := fmt.Sprintf("%s (legacy %d)", name, s.ID)
-			c.add(EntityScenario, id, "service %q already has a scenario named %q; imported as %q", svc.Path, name, renamed)
-			name = renamed
-		}
-
-		f := store.ScenarioFields{Name: name, SkipProxy: s.SkipProxy}
+		f := store.ScenarioFields{SkipProxy: s.SkipProxy}
 		f.RequestMethod = blankToNil(s.RequestMethod, func(m string) string { return strings.ToUpper(strings.TrimSpace(m)) })
 		if m := f.RequestMethod; m != nil && !slices.Contains(app.RequestMethods, *m) {
 			c.add(EntityScenario, id, "not imported: the request method %q is not one of %s", *m, strings.Join(app.RequestMethods, ", "))
 			continue
 		}
+		taken := func(n string) bool { return names[[2]string{svc.Path, n}] }
+		if taken(name) {
+			renamed := uniqueName(name, s.ID, taken)
+			c.add(EntityScenario, id, "service %q already has a scenario named %q; imported as %q", svc.Path, name, renamed)
+			name = renamed
+		}
 		names[[2]string{svc.Path, name}] = true
+		f.Name = name
 		f.RequestPath = blankToNil(s.RequestPath, func(p string) string { return strings.Trim(strings.TrimSpace(p), "/") })
 		f.RequestCondition = blankToNil(s.RequestCondition, strings.TrimSpace)
 		if rc := f.RequestCondition; rc != nil {
 			if _, err := expr.Parse(*rc); err != nil {
-				c.add(EntityScenario, id, "the request condition %q does not parse (%v); imported without a request condition", *rc, err)
+				// Only where: the text, and the parser's message quoting it, may hold
+				// header values or other secrets, and the report is logged (spec §2.4.3).
+				c.add(EntityScenario, id, "the request condition does not parse (error at %s); imported without a request condition", position(err))
 				f.RequestCondition = nil
 			}
 		}
@@ -157,7 +167,8 @@ func (c *converter) scenarios(in []Scenario, services map[string]store.ServiceFi
 		f.ResponseBody = blankToNil(s.ResponseBody, func(b string) string { return b })
 		if b := f.ResponseBody; b != nil && liquid.IsTemplate(*b) {
 			if _, err := liquid.ParseBody(*b); err != nil {
-				c.add(EntityScenario, id, "the response body template does not parse (%v); imported as it is", err)
+				// Only where: bodies are never logged (spec §2.4.3).
+				c.add(EntityScenario, id, "the response body template does not parse (error at %s); imported as it is", position(err))
 			}
 		}
 		if f.SkipProxy && f.ResponseBody == nil {
@@ -174,11 +185,13 @@ func (c *converter) scenarios(in []Scenario, services map[string]store.ServiceFi
 // line break, a second spelling of a name) is dropped. Other JSON values become their
 // JSON text.
 func (c *converter) headers(id string, raw json.RawMessage) map[string]*string {
-	if raw == nil {
+	if raw == nil || string(bytes.TrimSpace(raw)) == "null" {
 		return nil
 	}
 	var in map[string]any
-	if err := json.Unmarshal(raw, &in); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // numbers keep their digits
+	if err := dec.Decode(&in); err != nil || in == nil {
 		c.add(EntityScenario, id, "the response headers are not a JSON object; imported without response headers")
 		return nil
 	}
@@ -198,7 +211,8 @@ func (c *converter) headers(id string, raw json.RawMessage) map[string]*string {
 		default:
 			b, _ := json.Marshal(v)
 			s := string(b)
-			c.add(EntityScenario, id, "the value of header %q is not a string; imported as %s", n, s)
+			// The value is not in the reason: header values are never logged (spec §2.4.3).
+			c.add(EntityScenario, id, "the value of header %q is not a string; imported as its JSON text", n)
 			val = &s
 		}
 		if msg := app.HeaderProblem(n, val); msg != "" {
@@ -233,7 +247,7 @@ func (c *converter) clients(in []Client) map[int64]store.ImportClient {
 			name = fallback
 		}
 		if names[name] {
-			renamed := fmt.Sprintf("%s (legacy %d)", name, cl.ID)
+			renamed := uniqueName(name, cl.ID, func(n string) bool { return names[n] })
 			c.add(EntityClient, id, "a client named %q already exists; imported as %q", name, renamed)
 			name = renamed
 		}
@@ -321,4 +335,46 @@ func details(err error) string {
 		parts[i] = k + " " + e.Details[k]
 	}
 	return strings.Join(parts, "; ")
+}
+
+// uniqueName returns name with " (legacy <id>)" appended, shortened so that the result
+// stays within maxName characters, and with a counter added until taken says it is free.
+func uniqueName(name string, id int64, taken func(string) bool) string {
+	for i := 1; ; i++ {
+		suffix := fmt.Sprintf(" (legacy %d)", id)
+		if i > 1 {
+			suffix = fmt.Sprintf(" (legacy %d, %d)", id, i)
+		}
+		base := []rune(name)
+		if keep := maxName - utf8.RuneCountInString(suffix); len(base) > keep {
+			base = base[:keep]
+		}
+		if n := strings.TrimSpace(string(base)) + suffix; !taken(n) {
+			return n
+		}
+	}
+}
+
+// position is where a parse error is ("line 2, column 7"), without its message, which
+// may quote the text.
+func position(err error) string {
+	var e1 *expr.Error
+	var e2 *liquid.Error
+	switch {
+	case errors.As(err, &e1):
+		return fmt.Sprintf("line %d, column %d", e1.Line, e1.Column)
+	case errors.As(err, &e2):
+		return fmt.Sprintf("line %d, column %d", e2.Line, e2.Column)
+	}
+	return "an unknown position"
+}
+
+func cmpBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	}
+	return -1
 }

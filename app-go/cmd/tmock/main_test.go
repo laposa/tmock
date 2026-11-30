@@ -38,8 +38,14 @@ func TestRunCommands(t *testing.T) {
 		{[]string{"bogus"}, 2, "", `unknown command "bogus"`},
 		{[]string{"serve", "extra"}, 2, "", "serve takes no arguments"},
 		{[]string{"import-legacy"}, 2, "", "--legacy-dsn (or LEGACY_DATABASE_URL) is required"},
-		{[]string{"import-legacy", "--legacy-dsn", "postgres://x/y", "extra"}, 2, "", `unexpected argument "extra"`},
+		{[]string{"import-legacy", "--legacy-dsn", "postgres://x/y", "extra"}, 2, "", "unexpected argument; the DSN goes after --legacy-dsn"},
 		{[]string{"import-legacy", "--bogus"}, 2, "", "flag provided but not defined: -bogus"},
+	}
+	// A DSN given without --legacy-dsn is not echoed: it may hold a password (spec §2.4.3).
+	var errOut bytes.Buffer
+	run(context.Background(), []string{"import-legacy", "--dry-run", "postgres://u:S3CRET@h/db"}, envOf(nil), io.Discard, &errOut)
+	if strings.Contains(errOut.String(), "S3CRET") {
+		t.Errorf("the DSN was printed: %s", errOut.String())
 	}
 	for _, tc := range cases {
 		var out, errOut bytes.Buffer
@@ -465,7 +471,7 @@ func TestRunImportLegacy(t *testing.T) {
 	}
 	code, out := importRun("--dry-run")
 	if code != 0 || !strings.Contains(out, "Would import (dry run, nothing written): 1 services, 1 scenarios, 1 clients, 1 assignments") ||
-		!strings.Contains(out, `scenario 1: the request condition "t" does not parse`) {
+		!strings.Contains(out, "scenario 1: the request condition does not parse (error at line 1, column 1)") {
 		t.Fatalf("dry run: exit %d\n%s", code, out)
 	}
 	var n int
@@ -479,7 +485,8 @@ func TestRunImportLegacy(t *testing.T) {
 	if strings.Contains(out, "tmck_secret-token") {
 		t.Error("the token was printed")
 	}
-	if code, out := importRun(); code != 1 || !strings.Contains(out, "nothing imported: the database already has") {
+	if code, out := importRun(); code != 1 || !strings.Contains(out, "nothing imported: the database already has") ||
+		!strings.Contains(out, "Would have imported (nothing written)") {
 		t.Errorf("second run: exit %d\n%s", code, out)
 	}
 }

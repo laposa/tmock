@@ -2,7 +2,10 @@ package legacyimport
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
+	"regexp/syntax"
 	"slices"
 	"sort"
 	"strconv"
@@ -67,7 +70,7 @@ func convertNode(v any, path string, problems *[]string) *condition.Condition {
 		add("%s: unknown field %q ignored", at, k)
 	}
 
-	var present []string
+	var present, kept []string
 	var preds []condition.Condition
 	for _, key := range legacyOrder {
 		val, ok := node[key]
@@ -77,6 +80,7 @@ func convertNode(v any, path string, problems *[]string) *condition.Condition {
 		present = append(present, key)
 		if p := convertPredicate(key, val, join(path, key), problems); p != nil {
 			preds = append(preds, *p)
+			kept = append(kept, key)
 		}
 	}
 	not := truthy(node["not"])
@@ -90,8 +94,14 @@ func convertNode(v any, path string, problems *[]string) *condition.Condition {
 			add("%s has no valid predicate left; dropped", at)
 		}
 		return nil
-	case len(present) > 1:
+	case len(preds) > 1:
 		add("%s has %d predicates (%s); the legacy app used only %s, tmock requires all of them (and)",
+			at, len(present), strings.Join(present, ", "), present[0])
+	case len(present) > 1 && kept[0] != present[0]:
+		add("%s has %d predicates (%s); the legacy app used only %s, which is dropped, so %s is used instead",
+			at, len(present), strings.Join(present, ", "), present[0], kept[0])
+	case len(present) > 1:
+		add("%s has %d predicates (%s); the legacy app used only %s, and so does tmock (the others are dropped)",
 			at, len(present), strings.Join(present, ", "), present[0])
 	}
 	if len(preds) == 1 {
@@ -150,6 +160,19 @@ func convertPredicate(key string, val any, path string, problems *[]string) *con
 			c.HeaderMatch = &h
 		} else {
 			c.HeaderRegex = &h
+		}
+	}
+	if c.HeaderRegex != nil {
+		// Checked here first: Go's message quotes the pattern, which may be a secret (a
+		// token in Authorization), and the report is logged (spec §2.4.3).
+		if _, err := regexp.Compile(c.HeaderRegex.Value); err != nil {
+			code := "invalid"
+			var se *syntax.Error
+			if errors.As(err, &se) {
+				code = string(se.Code)
+			}
+			add("%s.value is not a valid RE2 regular expression (%s); dropped", path, code)
+			return nil
 		}
 	}
 	// The leaves are checked by the same rules as the API; and/or children already were.

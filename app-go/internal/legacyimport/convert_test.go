@@ -31,7 +31,7 @@ func TestConvertCondition(t *testing.T) {
 		{"no predicate in a list", `{"or": [{}, {"ip": "10.0.0.1"}]}`, `{"or":[{"ip":"10.0.0.1"}]}`,
 			[]string{"or[0] has no predicate; dropped"}},
 		{"bad regex", `{"headerRegex": {"header": "X", "value": "(?=a)"}}`, `null`,
-			[]string{"headerRegex.value is not a valid regular expression"}},
+			[]string{"headerRegex.value is not a valid RE2 regular expression (invalid or unsupported Perl syntax); dropped"}},
 		{"bad ip in and", `{"and": [{"ip": "1.2.3"}, {"ip": "10.0.0.1"}]}`, `{"and":[{"ip":"10.0.0.1"}]}`,
 			[]string{"and[0].ip must be an IPv4 or IPv6 address; dropped"}},
 		{"ip with zone", `{"ip": "fe80::1%eth0"}`, `null`, []string{"ip must be an IPv4 or IPv6 address"}},
@@ -40,8 +40,10 @@ func TestConvertCondition(t *testing.T) {
 			[]string{"headerMatch.header must be 1–255 characters; dropped"}},
 		{"list left empty", `{"or": [{"ip": "x"}]}`, `null`,
 			[]string{"or[0].ip must be", "or has no condition left; dropped"}},
-		{"one of two predicates invalid", `{"ip": "x", "cidr": "10.0.0.0/8"}`, `{"cidr":"10.0.0.0/8"}`,
-			[]string{"ip must be", "root node has 2 predicates"}},
+		{"the used predicate invalid", `{"ip": "x", "cidr": "10.0.0.0/8", "not": true}`, `{"not":true,"cidr":"10.0.0.0/8"}`,
+			[]string{"ip must be", "the legacy app used only ip, which is dropped, so cidr is used instead"}},
+		{"another predicate invalid", `{"ip": "10.0.0.1", "cidr": "x"}`, `{"ip":"10.0.0.1"}`,
+			[]string{"cidr must be", "the legacy app used only ip, and so does tmock"}},
 		{"wrong types", `{"or": {"ip": "10.0.0.1"}}`, `null`, []string{"or is not a list; dropped"}},
 		{"header not an object", `{"headerMatch": "X"}`, `null`, []string{"headerMatch is not an object"}},
 		{"unknown field", `{"ip": "10.0.0.1", "port": 80}`, `{"ip":"10.0.0.1"}`, []string{`unknown field "port" ignored`}},
@@ -128,5 +130,92 @@ func TestTruthy(t *testing.T) {
 		if truthy(v) {
 			t.Errorf("truthy(%#v) = true", v)
 		}
+	}
+}
+
+// Spec §2.4.3: issue reasons are logged, so they never quote header values, bodies,
+// request conditions, regex patterns or tokens. Each field below holds a secret in a
+// form the import reports on.
+func TestIssuesHoldNoSecrets(t *testing.T) {
+	const secret = "S3CRET-Bearer-abc"
+	l := Legacy{
+		Services: []Service{{Path: "svc", Name: "Svc", UpstreamURL: "http://u.test"}},
+		Scenarios: []Scenario{
+			{ID: 1, Name: "cond", Service: "svc", RequestCondition: sp(`$request.headers.authorization == "` + secret + `" &&`)},
+			{ID: 2, Name: "tpl", Service: "svc", ResponseBody: sp(`<% TEMPLATE: LiquidJS %>{{ "` + secret + `" | }}`)},
+			{ID: 3, Name: "hdr", Service: "svc", ResponseHeaders: json.RawMessage(`{"Authorization": {"v": "` + secret + `"}, "X-B": "a\n` + secret + `"}`)},
+		},
+		Clients: []Client{
+			{ID: 1, Name: "a", Condition: json.RawMessage(`{"headerRegex": {"header": "Authorization", "value": "(?<=` + secret + `)"}}`), Token: sp("tmck_" + secret)},
+			{ID: 2, Name: "b", Condition: json.RawMessage(`{"headerMatch": {"header": "Authorization", "value": "` + secret + strings.Repeat("x", 300) + `"}}`), Token: sp("tmck_" + secret)},
+		},
+	}
+	_, issues := Convert(l)
+	if len(issues) < 6 {
+		t.Fatalf("only %d issues: %v", len(issues), issues)
+	}
+	for _, is := range issues {
+		if strings.Contains(is.Reason, secret) || strings.Contains(is.LegacyID, secret) {
+			t.Errorf("issue quotes a secret: %s %s: %s", is.Entity, is.LegacyID, is.Reason)
+		}
+	}
+}
+
+// Renamed duplicates stay within the length limit and never collide, so the
+// transaction cannot fail on them.
+func TestUniqueNames(t *testing.T) {
+	long := strings.Repeat("n", 250)
+	l := Legacy{
+		Services: []Service{{Path: "svc", Name: "Svc", UpstreamURL: "http://u.test"}},
+		Scenarios: []Scenario{
+			{ID: 1, Name: long, Service: "svc"}, {ID: 2, Name: long, Service: "svc"},
+			{ID: 3, Name: "x", Service: "svc"}, {ID: 4, Name: "x (legacy 5)", Service: "svc"}, {ID: 5, Name: "x", Service: "svc"},
+			// a duplicate that is left out anyway is not renamed
+			{ID: 6, Name: "y", Service: "svc"}, {ID: 7, Name: "y", Service: "svc", RequestMethod: sp("FETCH")},
+		},
+		Clients: []Client{{ID: 1, Name: "Legacy client 2"}, {ID: 2, Name: ""}},
+	}
+	d, issues := Convert(l)
+	seen := map[string]bool{}
+	for _, s := range d.Scenarios {
+		if n := len([]rune(s.Fields.Name)); n > maxName || seen[s.Fields.Name] {
+			t.Errorf("scenario %d: name %q (%d characters, seen %v)", s.LegacyID, s.Fields.Name, n, seen[s.Fields.Name])
+		}
+		seen[s.Fields.Name] = true
+	}
+	if !seen["x (legacy 5, 2)"] || !seen[strings.Repeat("n", maxName-len(" (legacy 2)"))+" (legacy 2)"] {
+		t.Errorf("names %v", seen)
+	}
+	if d.Clients[1].Fields.Name != "Legacy client 2 (legacy 2)" {
+		t.Errorf("client names %q, %q", d.Clients[0].Fields.Name, d.Clients[1].Fields.Name)
+	}
+	for _, is := range issues {
+		if is.LegacyID == "7" && strings.Contains(is.Reason, "imported as") {
+			t.Errorf("scenario 7 is left out but reported as renamed: %s", is.Reason)
+		}
+	}
+}
+
+// When " a" and "a" both exist, "a" keeps its path and its scenarios.
+func TestCleanPathWins(t *testing.T) {
+	l := Legacy{
+		Services:  []Service{{Path: " shop", Name: "Spaced", UpstreamURL: "http://u.test"}, {Path: "shop", Name: "Shop", UpstreamURL: "http://u.test"}},
+		Scenarios: []Scenario{{ID: 1, Name: "s", Service: "shop"}},
+	}
+	d, _ := Convert(l)
+	if len(d.Services) != 1 || d.Services[0].Name != "Shop" || len(d.Scenarios) != 1 {
+		t.Errorf("services %+v, scenarios %+v", d.Services, d.Scenarios)
+	}
+}
+
+// Numbers in legacy header values keep their digits.
+func TestHeaderNumbers(t *testing.T) {
+	c := converter{}
+	h := c.headers("1", json.RawMessage(`{"X-Id": 12345678901234567890, "X-F": 1.50}`))
+	if *h["X-Id"] != "12345678901234567890" || *h["X-F"] != "1.50" {
+		t.Errorf("headers %q %q", *h["X-Id"], *h["X-F"])
+	}
+	if h := c.headers("1", json.RawMessage(`null`)); h != nil || len(c.issues) != 2 {
+		t.Errorf("null headers: %v, issues %v", h, c.issues)
 	}
 }

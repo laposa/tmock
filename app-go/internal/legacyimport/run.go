@@ -3,6 +3,7 @@ package legacyimport
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,10 +13,12 @@ import (
 	"github.com/laposa/tmock/app-go/internal/store"
 )
 
-// Result is what an import read, what it imported (or, in a dry run, would import) and
-// what it reported.
+// Result is what an import read, what it imported (or, in a dry run or when the write
+// failed, would have imported) and what it reported.
 type Result struct {
 	DryRun bool
+	// Written is true when the import was written.
+	Written bool
 	// TargetEmpty is false when the target already has services, scenarios or clients.
 	// A real run then refuses (store.ErrNotEmpty); a dry run only says so.
 	TargetEmpty bool
@@ -46,17 +49,7 @@ func Run(ctx context.Context, legacy *sql.DB, target *store.Importer, dryRun boo
 		Issues:   issues,
 	}
 
-	if dryRun {
-		if res.TargetEmpty, err = target.Empty(ctx); err != nil {
-			return Result{}, err
-		}
-	} else {
-		if err := target.Import(ctx, data); err != nil {
-			return Result{}, err
-		}
-		res.TargetEmpty = true
-	}
-
+	// The issues are logged before the write, so that they are there when it fails too.
 	for _, is := range issues {
 		logger.LogAttrs(ctx, slog.LevelWarn, fmt.Sprintf("legacy import: %s %s: %s", is.Entity, is.LegacyID, is.Reason),
 			slog.String(logx.AttrEventName, logx.EventImportIssue),
@@ -64,6 +57,19 @@ func Run(ctx context.Context, legacy *sql.DB, target *store.Importer, dryRun boo
 			slog.String(logx.AttrLegacyID, is.LegacyID),
 			slog.String(logx.AttrImportReason, is.Reason))
 	}
+	if dryRun {
+		if res.TargetEmpty, err = target.Empty(ctx); err != nil {
+			return res, err
+		}
+	} else {
+		err := target.Import(ctx, data)
+		res.TargetEmpty = !errors.Is(err, store.ErrNotEmpty)
+		if err != nil {
+			return res, err
+		}
+		res.Written = true
+	}
+
 	msg := "legacy import finished"
 	if dryRun {
 		msg = "legacy import dry run finished; nothing was written"
@@ -83,14 +89,21 @@ func WriteReport(w io.Writer, r Result) error {
 	var b strings.Builder
 	p := func(format string, args ...any) { fmt.Fprintf(&b, format, args...) }
 	verb := "Imported"
-	if r.DryRun {
+	switch {
+	case r.DryRun:
 		verb = "Would import (dry run, nothing written)"
+	case !r.Written:
+		verb = "Would have imported (nothing written)"
 	}
 	p("Legacy import\n")
 	p("  Read: %s\n", r.Read)
 	p("  %s: %s\n", verb, r.Imported)
 	if !r.TargetEmpty {
-		p("  The target database already has services, scenarios or clients: a real run would refuse.\n")
+		if r.DryRun {
+			p("  The target database already has services, scenarios or clients: a real run would refuse.\n")
+		} else {
+			p("  The target database already has services, scenarios or clients, so nothing was imported.\n")
+		}
 	}
 	if len(r.Issues) == 0 {
 		p("\nNo issues.\n")
