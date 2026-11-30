@@ -238,7 +238,7 @@ func (u *ui) scenarioFormError(w http.ResponseWriter, r *http.Request, user app.
 		u.fail(w, r, err) // for example the scenario was deleted meanwhile
 		return
 	}
-	toast(w, toastError, "The scenario was not saved", appErr.Message)
+	toast(w, toastError, "The scenario was not saved", notSaved(appErr, len(p.FieldErrors)))
 	u.scenarioForm(w, r, user, http.StatusUnprocessableEntity, p)
 }
 

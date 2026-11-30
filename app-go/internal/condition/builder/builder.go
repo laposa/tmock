@@ -382,6 +382,41 @@ func Apply(root *Node, e Edit) error {
 	return nil
 }
 
+// Focus targets of FocusAfter, besides an input's name.
+const (
+	FocusAddPrefix  = "add:"  // + a group's path: its "Add Expression" button
+	FocusEditPrefix = "edit:" // + an Edit: the button that makes that edit
+)
+
+// FocusAfter is what the builder focuses after edit e, applied to root (spec §10.5, I16):
+// the swap replaces the button that was pressed, so keyboard users would otherwise start
+// again at the top. An added item: its first input (the header name, or the value); an
+// added group: its "Add Expression" button; a removed node: its parent's "Add
+// Expression" button; NOT and AND/OR: the same button again.
+func FocusAfter(root Node, e Edit) string {
+	switch e.Op {
+	case AddGroup, AddIP, AddCIDR, AddHeader, AddHeaderRegex:
+		_, _, n := find(&root, e.Path)
+		if n == nil || len(n.Children) == 0 {
+			return ""
+		}
+		i := len(n.Children) - 1
+		child := Child(e.Path, i)
+		switch {
+		case n.Children[i].Kind == Group:
+			return FocusAddPrefix + child
+		case n.Children[i].Kind.HasHeader():
+			return child + ".header"
+		}
+		return child + ".value"
+	case Remove:
+		return FocusAddPrefix + e.Path[:strings.LastIndex(e.Path, ".")]
+	case ToggleNot, ToggleAndOr:
+		return FocusEditPrefix + e.String()
+	}
+	return ""
+}
+
 // find returns the node at path, with its parent and its index there (nil and 0 for the
 // root), or a nil node.
 func find(root *Node, path string) (parent *Node, idx int, n *Node) {

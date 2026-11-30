@@ -303,3 +303,34 @@ func randomGroup(rng *rand.Rand, depth int) Node {
 	}
 	return n
 }
+
+// I16: after an edit the builder focuses the new node's first input, a new group's or a
+// removed node's parent's "Add Expression" button, or the NOT / AND-OR button again.
+func TestFocusAfter(t *testing.T) {
+	tree := func() Node {
+		return Node{Kind: Group, Children: []Node{{Kind: IP, Value: "10.0.0.1"}, {Kind: Group}}}
+	}
+	cases := []struct {
+		edit Edit
+		want string
+	}{
+		{Edit{AddIP, Root}, "n.0.2.value"},
+		{Edit{AddCIDR, "n.0.1"}, "n.0.1.0.value"},
+		{Edit{AddHeader, Root}, "n.0.2.header"},
+		{Edit{AddHeaderRegex, Root}, "n.0.2.header"},
+		{Edit{AddGroup, Root}, FocusAddPrefix + "n.0.2"},
+		{Edit{Remove, "n.0.0"}, FocusAddPrefix + "n.0"},
+		{Edit{Remove, "n.0.1"}, FocusAddPrefix + "n.0"},
+		{Edit{ToggleNot, "n.0.0"}, FocusEditPrefix + "not:n.0.0"},
+		{Edit{ToggleAndOr, Root}, FocusEditPrefix + "and-or:n.0"},
+	}
+	for _, tc := range cases {
+		root := tree()
+		if err := Apply(&root, tc.edit); err != nil {
+			t.Fatalf("%v: %v", tc.edit, err)
+		}
+		if got := FocusAfter(root, tc.edit); got != tc.want {
+			t.Errorf("FocusAfter(%v) = %q, want %q", tc.edit, got, tc.want)
+		}
+	}
+}

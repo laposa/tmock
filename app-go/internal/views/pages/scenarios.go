@@ -80,9 +80,12 @@ var scenarioWidths = []components.ColumnWidth{
 // a save.
 func ScenariosList(scenarios []app.Scenario, services []app.Service) g.Node {
 	if len(scenarios) == 0 {
+		empty := "No scenarios yet. Add one to mock a response."
+		if len(services) == 0 {
+			empty = "No scenarios yet. A scenario belongs to a service: add a service on the Services page first."
+		}
 		return h.Div(h.ID(ScenariosListID), components.Table(components.TableProps{
-			Columns: scenarioColumns, Widths: scenarioWidths,
-			Empty: "No scenarios yet. Add one to mock a response.",
+			Columns: scenarioColumns, Widths: scenarioWidths, Empty: empty,
 		}))
 	}
 	names := map[string]string{}

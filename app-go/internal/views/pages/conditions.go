@@ -24,6 +24,9 @@ type ConditionBuilderProps struct {
 	// Unsaved marks a tree that is not what is stored (after an edit or a failed save),
 	// so the builder asks before it closes.
 	Unsaved bool
+	// Focus is the element to focus once the builder is swapped in (builder.FocusAfter):
+	// an input's name, or a builder.FocusAddPrefix / FocusEditPrefix target.
+	Focus string
 }
 
 // ConditionBuilder is the condition builder modal (spec §10.3 C7, §10.5). Every edit
@@ -77,6 +80,7 @@ func (b conditionBuilder) edit(e builder.Edit) []g.Node {
 		g.Attr("name", EditParam), g.Attr("value", e.String()),
 		g.Attr("formaction", url), g.Attr("formnovalidate"),
 		hx.Post(url), hx.Target("#" + components.ModalBodyID), hx.Sync("closest form:drop"),
+		g.If(b.p.Focus == builder.FocusEditPrefix+e.String(), g.Attr("data-autofocus")),
 	}
 }
 
@@ -104,9 +108,10 @@ func (b conditionBuilder) node(path string, n builder.Node, root bool) g.Node {
 			Not: n.Not, NotAttrs: b.edit(builder.Edit{Op: builder.ToggleNot, Path: path}),
 			Or: n.Or, OperatorAttrs: b.edit(builder.Edit{Op: builder.ToggleAndOr, Path: path}),
 			Children: children,
-			Add:      components.Menu(components.MenuProps{Label: "Add Expression", Items: items}),
-			Hidden:   hidden,
-			Error:    b.p.Errors[path],
+			Add: components.Menu(components.MenuProps{Label: "Add Expression", Items: items,
+				SummaryAttrs: []g.Node{g.If(b.p.Focus == builder.FocusAddPrefix+path, g.Attr("data-autofocus"))}}),
+			Hidden: hidden,
+			Error:  b.p.Errors[path],
 		}
 		if !root {
 			p.RemoveLabel, p.RemoveAttrs = "Remove this group", b.edit(builder.Edit{Op: builder.Remove, Path: path})
@@ -140,6 +145,10 @@ func (b conditionBuilder) node(path string, n builder.Node, root bool) g.Node {
 	}
 	if n.Not {
 		operator = "Not " + operator
+	}
+	value.Autofocus = b.p.Focus == value.Name
+	if p.Header != nil {
+		p.Header.Autofocus = b.p.Focus == p.Header.Name
 	}
 	p.Operator, p.Value = operator, value
 	return components.ConditionItem(p)

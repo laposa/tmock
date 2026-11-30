@@ -4,6 +4,8 @@
 package layout
 
 import (
+	"sync/atomic"
+
 	g "maragu.dev/gomponents"
 	c "maragu.dev/gomponents/components"
 	h "maragu.dev/gomponents/html"
@@ -17,6 +19,18 @@ import (
 // htmx reads it while its script loads, before any other script can run; a meta tag is not
 // a script, so the strict CSP is unaffected.
 const HTMXConfig = `{"includeIndicatorCSS":false,"history":false}`
+
+// devReload adds static/dev-reload.js to every page (SetDevReload).
+var devReload atomic.Bool
+
+// SetDevReload turns the live style reload of DEV_STATIC_DIR on or off for the pages
+// rendered from now on. Development only: internal/web calls it when it serves the
+// static files from disk, before the server starts.
+func SetDevReload(on bool) { devReload.Store(on) }
+
+// DevReloadScript is the live-reload script, served from DEV_STATIC_DIR only: it is not
+// embedded, so a production binary does not have it.
+const DevReloadScript = "dev-reload.js"
 
 // Section identifies a page in the navigation.
 type Section string
@@ -52,6 +66,7 @@ func Page(p Props) g.Node {
 		components.ToastRegion(),
 		components.ModalHost(),
 		components.ConfirmDialog(),
+		components.LoadingBar(),
 	)
 }
 
@@ -111,6 +126,7 @@ func document(title string, body ...g.Node) g.Node {
 			h.Script(h.Src(Asset(static.HTMXAlpineCompat)), h.Defer()),
 			h.Script(h.Src(Asset("app.js")), h.Defer()),
 			h.Script(h.Src(Asset(static.Alpine)), h.Defer()),
+			g.If(devReload.Load(), h.Script(h.Src(Asset(DevReloadScript)), h.Defer())),
 		},
 		Body: g.Group(body),
 	})

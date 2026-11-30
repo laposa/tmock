@@ -134,12 +134,17 @@ func TestFail(t *testing.T) {
 		err     error
 		htmx    bool
 		status  int
+		title   string // of the toast (I16: what kind of failure, not "Error")
 		message string
 		logged  bool
 	}{
-		{"not found, htmx", app.NotFound("Service %q not found", "svc"), true, 404, `Service "svc" not found`, false},
-		{"unexpected, htmx", errors.New("db down: password=x"), true, 500, "Something went wrong. Please try again.", true},
-		{"unexpected, plain", errors.New("db down"), false, 500, "Something went wrong. Please try again.", true},
+		{"not found, htmx", app.NotFound("Service %q not found", "svc"), true, 404, "Not found",
+			`Service "svc" not found. It may have been deleted meanwhile: reload the page to see the current state.`, false},
+		{"forbidden, htmx", app.Forbidden("No"), true, 403, "Not allowed", "No", false},
+		{"unexpected, htmx", errors.New("db down: password=x"), true, 500, "Something went wrong",
+			"The server could not complete the request. Please try again; if it keeps failing, the server log has the details.", true},
+		{"unexpected, plain", errors.New("db down"), false, 500, "",
+			"The server could not complete the request. Please try again; if it keeps failing, the server log has the details.", true},
 	}
 	for _, tc := range cases {
 		before := len(logs.All())
@@ -154,7 +159,8 @@ func TestFail(t *testing.T) {
 		}
 		if tc.htmx {
 			if rec.Header().Get("HX-Reswap") != "none" || !strings.Contains(rec.Header().Get("HX-Trigger"), `"type":"error"`) ||
-				!strings.Contains(rec.Header().Get("HX-Trigger"), jsonString(tc.message)) {
+				!strings.Contains(rec.Header().Get("HX-Trigger"), jsonString(tc.message)) ||
+				!strings.Contains(rec.Header().Get("HX-Trigger"), `"title":`+jsonString(tc.title)) {
 				t.Errorf("%s: headers %v", tc.name, rec.Header())
 			}
 		} else if !strings.Contains(rec.Body.String(), tc.message) {

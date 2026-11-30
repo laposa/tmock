@@ -127,7 +127,9 @@ func TestToastRegion(t *testing.T) {
 	check(t, "region", ToastRegion(),
 		`<div class="toasts" id="toasts" x-data="toasts" aria-live="polite">`+
 			`<template x-for="toast in items" x-bind:key="toast.id">`+
-			`<div class="toast" x-bind:data-type="toast.type" role="status"><div class="toast__text">`+
+			`<div class="toast" x-bind:data-type="toast.type" role="status" `+
+			`x-on:mouseenter="toast.hoverIn" x-on:mouseleave="toast.hoverOut" x-on:focusin="toast.focusIn" x-on:focusout="toast.focusOut">`+
+			`<div class="toast__text">`+
 			`<strong class="toast__title" x-text="toast.title"></strong>`+
 			`<p class="toast__message" x-show="toast.message" x-text="toast.message"></p></div>`+
 			`<button class="toast__close" type="button" aria-label="Dismiss" x-on:click="toast.dismiss">✕</button>`+
@@ -140,11 +142,12 @@ func TestModalHost(t *testing.T) {
 }
 
 func TestConfirmDialog(t *testing.T) {
+	// Named, and Cancel takes the focus when it opens: Enter straight away must not delete.
 	check(t, "confirm then cancel", ConfirmDialog(),
-		`<dialog class="confirm" id="confirm" x-data="confirm" aria-describedby="confirm-message">`+
+		`<dialog class="confirm" id="confirm" x-data="confirm" aria-label="Confirm" aria-describedby="confirm-message">`+
 			`<p class="confirm__message" id="confirm-message" x-text="message"></p><div class="confirm__actions">`+
 			`<button type="button" class="button button--danger" x-on:click="accept">Confirm</button>`+
-			`<button type="button" class="button" x-on:click="cancel">Cancel</button></div></dialog>`)
+			`<button type="button" class="button" x-on:click="cancel" autofocus>Cancel</button></div></dialog>`)
 }
 
 func TestModalContent(t *testing.T) {
@@ -244,21 +247,23 @@ func TestFormSection(t *testing.T) {
 
 func TestCollapsible(t *testing.T) {
 	check(t, "open with meta", Collapsible(CollapsibleProps{Title: "Svc", Meta: "svc", Open: true, Body: []g.Node{g.Text("[t]")}, Attrs: []g.Node{click}}),
-		`<details class="collapsible" open x-on:click="go"><summary class="collapsible__summary"><span class="collapsible__title">Svc</span>`+
+		`<details class="collapsible" open x-on:click="go"><summary class="collapsible__summary">`+
+			`<span class="collapsible__icon" aria-hidden="true">▸</span><span class="collapsible__title">Svc</span>`+
 			`<span class="collapsible__meta">svc</span></summary><div class="collapsible__body">[t]</div></details>`)
 	check(t, "closed", Collapsible(CollapsibleProps{Title: "<Svc>"}),
-		`<details class="collapsible"><summary class="collapsible__summary"><span class="collapsible__title">&lt;Svc&gt;</span></summary>`+
+		`<details class="collapsible"><summary class="collapsible__summary">`+
+			`<span class="collapsible__icon" aria-hidden="true">▸</span><span class="collapsible__title">&lt;Svc&gt;</span></summary>`+
 			`<div class="collapsible__body"></div></details>`)
 }
 
 func TestPopover(t *testing.T) {
 	check(t, "preformatted", Popover(PopoverProps{ID: "p", Trigger: g.Text("[trigger]"), Text: "{\n  \"a\": 1\n}", Preformatted: true}),
-		`<div class="popover" x-data="popover" x-on:mouseenter="show" x-on:mouseleave="hide" x-on:focusin="show" x-on:focusout="hide">[trigger]`+
+		`<div class="popover" x-data="popover" x-on:mouseenter="show" x-on:mouseleave="hide" x-on:focusin="show" x-on:focusout="hide" x-on:keydown.escape.window="dismiss">[trigger]`+
 			`<div class="popover__panel" id="p" popover="manual" role="tooltip"><pre class="popover__text popover__text--pre">{
   &#34;a&#34;: 1
 }</pre></div></div>`)
 	check(t, "text", Popover(PopoverProps{ID: "p", Trigger: g.Text("[trigger]"), Text: "<x>"}),
-		`<div class="popover" x-data="popover" x-on:mouseenter="show" x-on:mouseleave="hide" x-on:focusin="show" x-on:focusout="hide">[trigger]`+
+		`<div class="popover" x-data="popover" x-on:mouseenter="show" x-on:mouseleave="hide" x-on:focusin="show" x-on:focusout="hide" x-on:keydown.escape.window="dismiss">[trigger]`+
 			`<div class="popover__panel" id="p" popover="manual" role="tooltip"><p class="popover__text">&lt;x&gt;</p></div></div>`)
 }
 
@@ -276,7 +281,7 @@ func TestHeaderRows(t *testing.T) {
 			`<button type="button" class="header-rows__remove" aria-label="Remove header" x-on:click="remove">✕</button></div>`
 	}
 	tail := `<template data-header-row-template>` + row("", "") + `</template>` +
-		`<div class="header-rows__actions"><button type="button" class="button button--text" x-on:click="add">Add Header</button></div>`
+		`<div class="header-rows__actions"><button type="button" class="button button--text" x-on:click="add" data-header-add>Add Header</button></div>`
 	check(t, "rows and error", HeaderRows(HeaderRowsProps{Label: "Headers", NameField: "hn", ValueField: "hv",
 		Rows: []HeaderRow{{Name: "A", Value: "1"}, {Name: "B"}}, Error: "dup"}),
 		`<div class="header-rows" x-data="headerRows" role="group" aria-label="Headers"><span class="header-rows__label" aria-hidden="true">Headers</span><div class="header-rows__list" data-header-rows>`+
@@ -293,14 +298,17 @@ func TestCodeTextarea(t *testing.T) {
 			`<div class="code-field__toolbar"><span class="code-field__language" x-text="language">JSON</span>`+
 			`<button type="button" class="button button--text" hidden x-bind:hidden="notJSON" x-on:click="format">Format JSON</button></div>`+
 			`<textarea class="code-field__input" id="b" name="body" rows="5" spellcheck="false" wrap="off" autocapitalize="off" x-on:keydown.tab="indent" `+
-			`aria-invalid="true" aria-describedby="b-message" x-on:click="go">`+"\n\n"+`{&lt;a&gt;}</textarea>`+
+			`x-on:keydown.ctrl.m="toggleTab" aria-invalid="true" aria-describedby="b-message b-keys" x-on:click="go">`+"\n\n"+`{&lt;a&gt;}</textarea>`+
+			`<p class="code-field__keys" id="b-keys" x-text="keysHint">Tab moves to the next field.</p>`+
 			`<p class="code-field__error" role="alert" x-show="formatError" x-text="formatError"></p></div>`+
 			`<p class="field__error" id="b-message">bad</p></div>`)
 	check(t, "defaults: plain text, 12 rows", CodeTextarea(CodeTextareaProps{Label: "Body", Name: "body"}),
 		`<div class="field"><label class="field__label" for="body">Body</label><div class="code-field" x-data="codeEditor" data-language="Plain text">`+
 			`<div class="code-field__toolbar"><span class="code-field__language" x-text="language">Plain text</span>`+
 			`<button type="button" class="button button--text" hidden x-bind:hidden="notJSON" x-on:click="format">Format JSON</button></div>`+
-			`<textarea class="code-field__input" id="body" name="body" rows="12" spellcheck="false" wrap="off" autocapitalize="off" x-on:keydown.tab="indent">`+"\n"+`</textarea>`+
+			`<textarea class="code-field__input" id="body" name="body" rows="12" spellcheck="false" wrap="off" autocapitalize="off" x-on:keydown.tab="indent" `+
+			`x-on:keydown.ctrl.m="toggleTab" aria-describedby="body-keys">`+"\n"+`</textarea>`+
+			`<p class="code-field__keys" id="body-keys" x-text="keysHint">Tab moves to the next field.</p>`+
 			`<p class="code-field__error" role="alert" x-show="formatError" x-text="formatError"></p></div></div>`)
 }
 
@@ -349,14 +357,15 @@ func TestInlineError(t *testing.T) {
 }
 
 func TestMenu(t *testing.T) {
-	check(t, "menu", Menu(MenuProps{Label: "Add Expression", Items: []MenuItem{
+	// A disclosure of plain buttons: no ARIA menu, which would promise arrow keys.
+	check(t, "menu", Menu(MenuProps{Label: "Add Expression", SummaryAttrs: []g.Node{g.Attr("data-autofocus")}, Items: []MenuItem{
 		{Label: "Group", Submit: true, Attrs: []g.Node{click}},
 		{Label: "IP <Address>"},
 	}}),
-		`<details class="menu"><summary class="menu__button">Add Expression</summary>`+
-			`<div class="menu__list" role="menu">`+
-			`<button type="submit" class="menu__item" role="menuitem" x-on:click="go">Group</button>`+
-			`<button type="button" class="menu__item" role="menuitem">IP &lt;Address&gt;</button>`+
+		`<details class="menu" x-data="menu" x-on:keydown.escape="dismiss"><summary class="menu__button" data-autofocus>Add Expression</summary>`+
+			`<div class="menu__list">`+
+			`<button type="submit" class="menu__item" x-on:click="go">Group</button>`+
+			`<button type="button" class="menu__item">IP &lt;Address&gt;</button>`+
 			`</div></details>`)
 }
 
@@ -413,10 +422,18 @@ func TestConditionItem(t *testing.T) {
 			`<input class="condition-item__input" type="text" id="v" name="v" value="(" aria-label="Pattern" aria-invalid="true" aria-describedby="v-message"></div>`+
 			`<p class="condition-item__error" id="h-message">Header name: must be 1–255 characters</p>`+
 			`<p class="condition-item__error" id="v-message">Pattern: is not a valid &lt;regex&gt;</p></div>`)
+	got := render(t, ConditionItem(ConditionItemProps{Value: ConditionInput{Label: "IP address", Name: "v", Autofocus: true}}))
+	if !strings.Contains(got, `<input class="condition-item__input" type="text" id="v" name="v" data-autofocus aria-label="IP address">`) {
+		t.Errorf("autofocus: %s", got)
+	}
 	for kind, class := range map[ConditionKind]string{ConditionCIDR: "cidr", ConditionHeader: "header"} {
 		got := render(t, ConditionItem(ConditionItemProps{Kind: kind}))
 		if !strings.Contains(got, "condition-item__kind--"+class+`"`) {
 			t.Errorf("kind %d: %s", kind, got)
 		}
 	}
+}
+
+func TestLoadingBar(t *testing.T) {
+	check(t, "bar", LoadingBar(), `<div class="loading-bar" aria-hidden="true"></div>`)
 }

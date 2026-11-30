@@ -4,7 +4,7 @@ The Go rewrite of Tmock: REST API, proxy/mock engine and server-rendered dashboa
 module and one binary. The legacy Node app lives in `../api` and `../app` until cutover.
 
 - **Why and what:** [../intent.md](../intent.md) and [../spec.md](../spec.md).
-- **Status:** iteration **I15** (legacy import). You can log in and manage services, scenarios,
+- **Status:** iteration **I16** (hardening and polish). You can log in and manage services, scenarios,
   clients (with the condition builder, scenario assignments and client tokens), and, as an
   admin, user accounts; every user can edit their own account. The REST API has login,
   logout, `me` and CRUD on `/api/service`, `/api/scenario`, `/api/client` (with client tokens)
@@ -83,6 +83,7 @@ make db-up     # PostgreSQL 17 on localhost:5432, user/password/database "tmock"
 make check     # gofmt check + go vet + go test (DB tests are skipped)
 make test-db   # all tests, including the DB integration tests, against make db-up
 make run       # migrate, seed and serve on http://localhost:3000 (set PORT to change)
+make dev       # the same, with live reload of static/: CSS changes apply in place, JS reloads the page
 make otel-up   # optional: OpenTelemetry Collector on localhost:4318 (make otel-logs to watch)
 make db-down   # stop the containers; make db-reset also deletes the database volume
 ```
@@ -214,6 +215,24 @@ with `-race`).
 clients checked. Before I13, a 32 KB copy buffer per response made it 37 KB per request.
 These are now pooled. The rest is `ReverseProxy` cloning the request, routing and the log line.
 
+**Working on styles** (`make dev`). The binary embeds `static/`, so with `make run` a
+change to `app.css` or `app.js` needs a rebuild. `make dev` serves `static/` from disk
+instead (`DEV_STATIC_DIR=static`) and adds a small script to every page that listens to
+`/dev/reload`: save `app.css` and the open page restyles in place, keeping open dialogs,
+form input and scroll position; save `app.js` (or another file in `static/`) and it
+reloads. Changes to Go code (pages, components) still need a restart; the page reloads by
+itself once the server is back. The live-reload script (`static/dev-reload.js`) is not
+embedded, so production binaries have neither it nor the endpoint.
+
+**UI checks** (I16). Every page and dialog works with the keyboard alone: Tab and
+Shift+Tab move through it, Enter and Space press buttons and switches, Escape closes a
+popover, an "Add Expression" menu or a dialog (asking first when there are unsaved
+changes). After a switch, a chip's ✕ or a condition-builder edit, the focus stays where
+the work is. The confirmation dialog focuses Cancel. Toasts stay while hovered or
+focused. A thin bar at the top and a spinner in the button show a request in flight.
+With the browser's developer tools open, no page or dialog should log an error or a CSP
+violation; in light and dark mode the colours meet WCAG AA contrast (4.5:1).
+
 **API docs** (I14): with `make run`, open http://localhost:3000/swagger. It lists every REST
 endpoint from `openapi/openapi.json` (also served at `/swagger/openapi.json`). To use "Try it
 out", run `POST /api/auth/login` on the page (or log in to the dashboard in the same
@@ -300,9 +319,63 @@ in anything not set in the environment. Start from the example:
 cp .env.example .env
 ```
 
-The full list with defaults is in spec §4.2. Invalid values stop start-up with a list of
-every problem found. Booleans accept only `true`, `false`, `1` and `0`; empty values count
-as unset.
+Invalid values stop start-up with a list of every problem found. Booleans accept only
+`true`, `false`, `1` and `0`; empty values count as unset. Durations are Go durations
+(`30s`, `10m`). The reference below follows spec §4.2, which explains the less obvious ones.
+
+**Server and sessions**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `3000` | Listen port |
+| `TMOCK_ENV` | `development` | `production`: secure cookies, HSTS, `upgrade-insecure-requests`, and `SESSION_SECRET` is required |
+| `SESSION_SECRET` | random per process | At least 32 characters (`openssl rand -base64 48`). Without it, sessions end when the server restarts |
+| `TZ` | system | Time zone of the `date` filter in templates |
+| `MIGRATE_ON_START` | `false` | Apply pending migrations before serving; otherwise `serve` refuses to start while any are pending |
+| `DEV_STATIC_DIR` | — | Development only (refused in production): serve `/static/` from this directory (`static`), uncached, with live reload. `make dev` sets it |
+
+**Database**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_URL` | — | Full PostgreSQL DSN. When unset, it is built from the `DATABASE_*` variables below |
+| `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD` | —, `5432`, —, —, — | The connection, when there is no `DATABASE_URL`. Host, name and user go together |
+| `DATABASE_ENABLE_SSL` | `false` | `true`: `sslmode=require` |
+| `LEGACY_DATABASE_URL` | — | `import-legacy` only: the legacy database, instead of `--legacy-dsn` |
+
+**Proxy**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CACHE_TTL` | `10m` | How long the proxy's catalog of services, scenarios and clients is cached |
+| `DISABLE_CACHE` | `false` | `true`: read the database on every proxy request |
+| `PROXY_UPSTREAM_TIMEOUT` | `30s` | For connecting, the TLS handshake and the response headers, each; not the body |
+| `PROXY_REMOVE_FORWARDED_HEADERS` | `false` | `true`: strip `x-forwarded-host`, `-port`, `-proto`, `-scheme`, `x-scheme` and `x-forwarded-server` upstream |
+| `PROXY_CORS_ALLOWED_ORIGINS` | any origin | Comma-separated origins the proxy's CORS answers reflect |
+| `SERVICES_API_KEY` | — | Sent as `Apikey` with every upstream request (spec §9.7 P1 discusses limiting it) |
+| `SERVICES_UPSTREAM_OVERRIDES` | — | `path::url,path::url`: upstream URLs that replace the stored ones |
+
+**Logging and OpenTelemetry** (spec §2.4)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+| `LOG_FORMAT` | `text` | `text` or `json`, for the console only |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Base URL of an OTLP/HTTP collector (`http://otel-collector:4318`); setting it turns log export on |
+| `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | — | The full logs URL, used as is; wins over the base endpoint |
+| `OTEL_EXPORTER_OTLP_HEADERS` (`_LOGS_HEADERS`) | — | `key=value,…` sent with every export; never logged |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` (`_LOGS_PROTOCOL`) | `http/json` | The only supported value |
+| `OTEL_EXPORTER_OTLP_TIMEOUT` (`_LOGS_TIMEOUT`) | `10000` | Per request, in ms |
+| `OTEL_EXPORTER_OTLP_COMPRESSION` (`_LOGS_COMPRESSION`) | `none` | `none` or `gzip` |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | `tmock`, — | Resource attributes of every record |
+| `OTEL_LOGS_EXPORTER`, `OTEL_SDK_DISABLED` | `otlp`, `false` | `none` / `true` turn export off even with an endpoint |
+| `OTEL_BLRP_SCHEDULE_DELAY`, `_MAX_QUEUE_SIZE`, `_MAX_EXPORT_BATCH_SIZE`, `_EXPORT_TIMEOUT` | `1000`, `2048`, `512`, `30000` | Batching: delay (ms), queue, batch size, time per batch (ms) |
+
+**First admin** (`tmock seed` only)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | `Admin`, —, — | Created when there are no users; email and password are required then |
 
 ## Writing handlers
 

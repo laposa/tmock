@@ -90,10 +90,14 @@ func asciiJSON(b []byte) string {
 // 500 with a generic message. htmx requests leave the page as it is (HX-Reswap: none)
 // and show an error toast; plain requests get a short text page.
 func (u *ui) fail(w http.ResponseWriter, r *http.Request, err error) {
-	status, msg := http.StatusInternalServerError, "Something went wrong. Please try again."
+	status, msg := http.StatusInternalServerError,
+		"The server could not complete the request. Please try again; if it keeps failing, the server log has the details."
 	var appErr *app.Error
 	if errors.As(err, &appErr) {
 		status, msg = appErr.StatusCode(), appErr.Message
+		if status == http.StatusNotFound {
+			msg += ". It may have been deleted meanwhile: reload the page to see the current state."
+		}
 	} else {
 		u.logger.LogAttrs(r.Context(), slog.LevelError, "request failed: "+err.Error(),
 			slog.String(logx.AttrHTTPMethod, r.Method),
@@ -107,6 +111,44 @@ func (u *ui) fail(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	w.Header().Set("HX-Reswap", "none")
-	toast(w, toastError, "Error", msg)
+	toast(w, toastError, failTitle(status), msg)
 	w.WriteHeader(status)
+}
+
+// failTitle is the title of fail's toast: what kind of failure it was (I16), rather than
+// a bare "Error".
+func failTitle(status int) string {
+	switch status {
+	case http.StatusNotFound:
+		return "Not found"
+	case http.StatusForbidden:
+		return "Not allowed"
+	case http.StatusConflict:
+		return "Conflict"
+	case http.StatusRequestEntityTooLarge:
+		return "Too large"
+	}
+	if status >= 500 {
+		return "Something went wrong"
+	}
+	return "Not done"
+}
+
+// notSaved is the message of a "… was not saved" toast after a failed form save; onFields
+// is how many of e's details the re-rendered form shows next to a field. When all of
+// them are, the toast says where to look, rather than "Validation failed" or the
+// messages without their field names (I16). Otherwise some are shown above the fields,
+// not highlighted, and the toast gives the messages themselves. A problem that is not
+// about a field (a taken name, the last admin) is the message itself.
+func notSaved(e *app.Error, onFields int) string {
+	switch n := len(e.Details); {
+	case n == 0:
+		return e.Message
+	case onFields < n:
+		return detailsText(e)
+	case n == 1:
+		return "Correct the highlighted field and try again."
+	default:
+		return fmt.Sprintf("Correct the %d highlighted fields and try again.", n)
+	}
 }

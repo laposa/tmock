@@ -96,7 +96,7 @@ func TestScenariosPage(t *testing.T) {
 	edit := "/ui/scenarios/" + id + "/edit"
 	// SC1: grouped by service; the row's columns; previews that open the editor scrolled.
 	wantContains(t, "list after create", body,
-		`<div id="scenarios-list"><details class="collapsible" open><summary class="collapsible__summary"><span class="collapsible__title">My Svc</span><span class="collapsible__meta">svc</span>`,
+		`<div id="scenarios-list"><details class="collapsible" open><summary class="collapsible__summary"><span class="collapsible__icon" aria-hidden="true">▸</span><span class="collapsible__title">My Svc</span><span class="collapsible__meta">svc</span>`,
 		`<th class="table__head" scope="col">Name</th><th class="table__head" scope="col">Method</th><th class="table__head" scope="col">Path</th>`+
 			`<th class="table__head" scope="col">Condition</th><th class="table__head" scope="col">Code</th><th class="table__head" scope="col">Headers</th><th class="table__head" scope="col">Body</th>`,
 		`hx-get="`+edit+`" hx-target="#modal-body">Down &lt;1&gt;</button>`,
@@ -174,7 +174,7 @@ func TestScenariosPage(t *testing.T) {
 	}
 	wantContains(t, "list after delete", rec.Body.String(), "No scenarios yet.")
 	if rec := serve(h, "DELETE", "/ui/scenarios/"+id, c, true); rec.Code != 404 || rec.Header().Get("HX-Reswap") != "none" ||
-		triggers(t, rec)["toast"]["message"] != "Scenario "+id+" not found" {
+		!strings.HasPrefix(triggers(t, rec)["toast"]["message"], "Scenario "+id+" not found. It may have been deleted meanwhile") {
 		t.Errorf("second delete: %d %v", rec.Code, rec.Header())
 	}
 	if rec := serve(h, "GET", "/ui/scenarios/abc/edit", c, true); rec.Code != 404 || rec.Header().Get("HX-Reswap") != "none" {

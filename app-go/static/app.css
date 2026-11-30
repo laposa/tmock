@@ -14,8 +14,9 @@
 :root {
   color-scheme: light dark;
 
-  /* Legacy base.css: semantic colours */
-  --color-link: #596dde;               /* --primary */
+  /* Legacy base.css: semantic colours. The link colour is a shade darker than the legacy
+     #596dde, which has 4.49:1 on white, just under WCAG AA's 4.5:1 (I16). */
+  --color-link: #5669dc;               /* --primary, 4.72:1 on white */
   --color-link-hover: #7c8dea;         /* --primary-light */
   --color-text-error: #ff4d4f;         /* --error */
 
@@ -26,7 +27,7 @@
   --color-border-hover: rgba(60, 60, 60, 0.29);
   --color-heading: #2c3e50;
   --color-text: #2c3e50;
-  --color-text-muted: rgba(60, 60, 60, 0.66);
+  --color-text-muted: rgba(60, 60, 60, 0.74); /* legacy 0.66 gave 4.05:1; this is 5:1 (I16) */
 
   /* Vuetify: surfaces (cards, dialogs) and fields, light theme */
   --color-surface: #ffffff;
@@ -42,6 +43,7 @@
   --color-table-head: rgba(255, 255, 255, 0.7);
   --color-table-border: rgba(255, 255, 255, 0.12);
   --color-table-row-hover: rgba(255, 255, 255, 0.04);
+  --color-table-link: #8494ec;         /* links on the dark table: 5.7:1 (#596dde had 3.57:1) */
 
   /* Vuetify v-chip on the dark table */
   --color-chip-bg: rgba(255, 255, 255, 0.12);
@@ -70,8 +72,8 @@
   --color-primary: #3f51b5;            /* color="indigo" */
   --color-primary-hover: #5c6bc0;      /* indigo lighten-1 */
   --color-on-primary: #ffffff;
-  --color-danger: #f44336;             /* color="red" */
-  --color-danger-hover: #ef5350;       /* red lighten-1 */
+  --color-danger: #d32f2f;             /* red darken-2: white on the legacy red (#f44336) is 3.68:1, this 4.98:1 (I16) */
+  --color-danger-hover: #c62828;       /* red darken-3 */
   --color-on-danger: #ffffff;
   --color-default-button: #f5f5f5;     /* v-btn on a light surface */
   --color-disabled-bg: rgba(0, 0, 0, 0.12);
@@ -144,7 +146,8 @@
     --color-border-hover: rgba(84, 84, 84, 0.65);
     --color-heading: #ffffff;
     --color-text: rgba(235, 235, 235, 0.64);
-    --color-text-muted: rgba(235, 235, 235, 0.45);
+    --color-text-muted: rgba(235, 235, 235, 0.55); /* legacy 0.45 gave 3.9:1; this is 5:1 (I16) */
+    --color-link: #8494ec;             /* lighter on the dark page: 6.3:1 */
 
     /* Vuetify dark theme */
     --color-surface: #212121;
@@ -375,6 +378,38 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
   transition: none;
 }
 
+/* Busy (I16): a button whose request is in flight (htmx 4 puts htmx-request on it, or on
+   the form that a submit button sent) shows a spinner and takes no more clicks, so a
+   double click sends one request. */
+.button.htmx-request,
+.htmx-request .button[type="submit"] {
+  position: relative;
+  color: transparent;
+  pointer-events: none;
+}
+
+.button.htmx-request::after,
+.htmx-request .button[type="submit"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--busy-color, var(--color-on-surface));
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: button-busy 0.8s linear infinite;
+}
+
+/* The spinner in the colour the variant's text would have. */
+.button--primary { --busy-color: var(--color-on-primary); }
+.button--danger { --busy-color: var(--color-on-danger); }
+.button--text { --busy-color: var(--color-link); }
+
+@keyframes button-busy { to { transform: rotate(360deg); } }
+
+
 /* ── field.go ──────────────────────────────────────────────────────────────── */
 
 .field { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -532,6 +567,8 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
 /* ── table.go ──────────────────────────────────────────────────────────────── */
 
 .table {
+  /* Links and text buttons inside the table are on its dark background in both themes. */
+  --color-link: var(--color-table-link);
   overflow-x: auto;
   border-radius: var(--table-radius);
   background: var(--color-table-bg);
@@ -740,6 +777,23 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
 
 .collapsible[open] > .collapsible__summary { color: var(--color-link); }
 
+/* Points right when closed, down when open. */
+.collapsible__icon {
+  display: inline-block;
+  position: relative;
+  top: 4px;
+  width: 20px;
+  font-size: 30px;
+  text-align: center;
+  transition: transform 0.2s;
+}
+
+.collapsible[open] > .collapsible__summary > .collapsible__icon { transform: rotate(90deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .collapsible__icon { transition: none; }
+}
+
 .collapsible__meta { font-size: var(--font-size-small); font-weight: normal; color: var(--color-text-muted); }
 
 .collapsible__body { padding-bottom: var(--space-3); }
@@ -857,6 +911,12 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
 .code-field__input:focus { outline: 0; }
 
 .code-field__error { padding: var(--space-1) var(--space-3); font-size: var(--font-size-small); color: var(--color-text-error); }
+
+.code-field__keys {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-small);
+  color: var(--color-text-muted);
+}
 
 /* ── chip.go ───────────────────────────────────────────────────────────────── */
 
@@ -1037,15 +1097,21 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
 
 .condition-group__paren { color: var(--color-condition-on-chip); background: var(--color-condition-paren); }
 
+/* Off: an outlined, struck-through chip in the text colour (the legacy 30% opacity made the
+   text unreadable, 2.2:1). On: the filled red chip. */
 .condition-group__not {
-  color: var(--color-on-danger);
-  background: var(--color-condition-not);
+  color: var(--color-text);
+  background: none;
+  border: 1px solid var(--color-condition-not);
   text-decoration: line-through;
-  opacity: 0.3;
   cursor: pointer;
 }
 
-.condition-group__not[aria-pressed="true"] { text-decoration: none; opacity: 1; }
+.condition-group__not[aria-pressed="true"] {
+  color: var(--color-on-danger);
+  background: var(--color-condition-not);
+  text-decoration: none;
+}
 
 .condition-group__operator {
   color: var(--color-on-primary);
@@ -1130,3 +1196,39 @@ code { font-family: var(--font-mono); font-size: 0.95em; }
 .condition-item__remove:focus-visible { opacity: 1; }
 
 .condition-item__error { margin: 0; font-size: var(--font-size-small); color: var(--color-text-error); }
+
+/* ── loadingbar.go ──────────────────────────────────────────────────────────── */
+
+.loading-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1000;
+  height: 3px;
+  background: var(--color-primary);
+  transform: scaleX(0);
+  transform-origin: left;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Shown from 150 ms into a request, so that fast ones do not flicker. */
+:root:has(.htmx-request) .loading-bar {
+  animation: loading-bar 1.5s ease-out 150ms infinite;
+}
+
+@keyframes loading-bar {
+  0% { opacity: 1; transform: scaleX(0); }
+  70% { opacity: 1; transform: scaleX(0.85); }
+  100% { opacity: 0; transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:has(.htmx-request) .loading-bar { animation: none; opacity: 1; transform: scaleX(1); transition: opacity 0s 150ms; }
+  /* A still, dotted ring instead of a spinning one. */
+  .button.htmx-request::after,
+  .htmx-request .button[type="submit"]::after {
+    animation: none;
+    border-style: dotted;
+    border-right-color: var(--busy-color, var(--color-on-surface));
+  }
+}

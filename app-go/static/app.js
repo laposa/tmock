@@ -20,11 +20,37 @@ document.addEventListener('alpine:init', () => {
   let nextToastID = 1;
   Alpine.store('toasts', {
     items: [],
+    // A toast stays while the pointer is on it or it has focus, and gets the rest of its
+    // time back afterwards, so it cannot vanish while it is being read (I16).
     add({ type = 'info', title = '', message = '' } = {}) {
       const id = nextToastID++;
       const dismiss = () => this.remove(id);
-      this.items.push({ id, type: String(type), title: String(title), message: String(message), dismiss });
-      setTimeout(dismiss, TOAST_TIMEOUT_MS);
+      let remaining = TOAST_TIMEOUT_MS;
+      let started = Date.now();
+      let timer = setTimeout(dismiss, remaining);
+      // Hover and focus hold the toast independently: leaving one must not restart the
+      // timer while the other still holds it.
+      const holds = { hover: false, focus: false };
+      const hold = (kind, on) => {
+        holds[kind] = on;
+        if (holds.hover || holds.focus) {
+          if (timer === null) return;
+          clearTimeout(timer);
+          timer = null;
+          remaining -= Date.now() - started;
+        } else if (timer === null) {
+          started = Date.now();
+          timer = setTimeout(dismiss, Math.max(remaining, 1000));
+        }
+      };
+      this.items.push({
+        id, type: String(type), title: String(title), message: String(message), dismiss,
+        hoverIn: () => hold('hover', true),
+        hoverOut: () => hold('hover', false),
+        focusIn: () => hold('focus', true),
+        // Focus moving to another element of the same toast does not release it.
+        focusOut: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) hold('focus', false); },
+      });
     },
     remove(id) {
       this.items = this.items.filter((t) => t.id !== id);
@@ -48,6 +74,91 @@ document.addEventListener('alpine:init', () => {
       message: 'The server could not be reached. Please try again.',
     });
   });
+
+  // ── Focus after swaps (I16) ───────────────────────────────────────────────
+  // A swap that replaces the focused element (a switch in a table, a chip's ✕, a button
+  // of the condition builder) would drop keyboard focus to <body>, and a keyboard user
+  // would start again at the top of the page. Before each swap the focused element is
+  // described; once the new content has settled, and a dialog it opens is open, focus
+  // goes to: an element the server marked data-autofocus; else the element with the same
+  // id, or the same hx-* URL, name and value; else the element at the same position in
+  // the nearest ancestor with an id that is still there. Focus that is still somewhere
+  // (a dialog that opened) is left alone.
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), '
+    + 'select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+  const HX_URLS = ['hx-post', 'hx-get', 'hx-delete', 'hx-put', 'hx-patch'];
+  // The request an element makes, method included: Regenerate (hx-post …/token) and
+  // Revoke (hx-delete …/token) share a URL.
+  const hxRequest = (el) => {
+    const attr = HX_URLS.find((a) => el.hasAttribute(a));
+    return attr ? `${attr} ${el.getAttribute(attr)}` : null;
+  };
+  const focusables = (root) => [...root.querySelectorAll(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
+  const describe = (el) => {
+    if (!el || el === document.body || !el.isConnected) return null;
+    const box = el.parentElement?.closest('[id]');
+    return {
+      tag: el.tagName,
+      id: el.id,
+      url: hxRequest(el),
+      name: el.getAttribute('name'),
+      value: el.getAttribute('value'),
+      box: box?.id ?? '',
+      index: box ? focusables(box).indexOf(el) : -1,
+    };
+  };
+  const counterpart = (d) => {
+    if (d.id) {
+      const el = document.getElementById(d.id);
+      if (el?.tagName === d.tag) return el;
+    }
+    if (d.url || d.name) {
+      const same = [...document.getElementsByTagName(d.tag)].find((el) => el.getClientRects().length > 0
+        && hxRequest(el) === d.url
+        && el.getAttribute('name') === d.name && el.getAttribute('value') === d.value);
+      if (same) return same;
+    }
+    const box = d.box && document.getElementById(d.box);
+    if (box && d.index >= 0) {
+      const list = focusables(box);
+      return list[Math.min(d.index, list.length - 1)] ?? null;
+    }
+    return null;
+  };
+  // Per request: htmx 4 passes the request's ctx to before:swap and to after:swap, which
+  // fires once per request after its content has settled (and a dialog it opens has
+  // opened). Overlapping requests keep their own record; a request that swaps nothing
+  // never reaches after:swap, and its record goes with its ctx.
+  const focusBefore = new WeakMap();
+  document.addEventListener('htmx:before:swap', (e) => {
+    if (e.detail?.ctx) focusBefore.set(e.detail.ctx, describe(document.activeElement));
+  });
+  document.addEventListener('htmx:after:swap', (e) => {
+    const d = e.detail?.ctx ? focusBefore.get(e.detail.ctx) : null;
+    // A task later, so that this runs after anything else that moves the focus on swap.
+    setTimeout(() => {
+      const marked = document.querySelector('[data-autofocus]');
+      if (marked) {
+        marked.removeAttribute('data-autofocus');
+        marked.focus();
+        return;
+      }
+      const active = document.activeElement;
+      if (!d || (active && active !== document.body && active.isConnected)) return;
+      counterpart(d)?.focus();
+    });
+  });
+
+  // ── One request per form at a time (I16) ────────────────────────────────────
+  // A busy submit button takes no clicks (app.css), but Enter in a field submits again.
+  // While a form's request is in flight (htmx 4 puts htmx-request on it), a further
+  // submit is stopped here, in the capture phase, before htmx sees it.
+  document.addEventListener('submit', (e) => {
+    if (e.target.classList?.contains('htmx-request')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
 
   // ── Modal host (components.ModalHost) ─────────────────────────────────────
   // htmx loads content into #modal-body; the dialog opens when it arrives and is emptied
@@ -162,6 +273,28 @@ document.addEventListener('alpine:init', () => {
       const panel = this.$root.querySelector('[popover]');
       if (panel?.matches(':popover-open')) panel.hidePopover();
     },
+    // Escape hides an open panel (WCAG 1.4.13), also one opened by hovering while the
+    // focus is elsewhere, and only that: a dialog around it stays open.
+    dismiss(e) {
+      const panel = this.$root.querySelector('[popover]');
+      if (!panel?.matches(':popover-open')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      panel.hidePopover();
+    },
+  }));
+
+  // ── Menu (components.Menu) ────────────────────────────────────────────────
+  // A native <details> disclosure. Escape closes an open menu and gives the focus back
+  // to its button, without closing a dialog around it.
+  Alpine.data('menu', () => ({
+    dismiss(e) {
+      if (!this.$root.open) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.$root.open = false;
+      this.$root.querySelector('summary')?.focus();
+    },
   }));
 
   // ── Header rows (components.HeaderRows) ───────────────────────────────────
@@ -192,9 +325,15 @@ document.addEventListener('alpine:init', () => {
     },
     // $el is the ✕ button that was clicked. $root is looked up from $el, so it is read
     // before the row (and the button with it) leaves the document.
+    // The focus goes to the next row, or the previous one, or "Add header", so that it is
+    // not lost with the row (I16).
     remove() {
       const root = this.$root;
-      this.$el.closest('[data-header-row]').remove();
+      const row = this.$el.closest('[data-header-row]');
+      const next = (row.nextElementSibling ?? row.previousElementSibling)?.querySelector('input')
+        ?? root.querySelector('[data-header-add]');
+      row.remove();
+      next?.focus();
       this.changed(root);
     },
     changed(root = this.$root) {
@@ -209,6 +348,18 @@ document.addEventListener('alpine:init', () => {
   Alpine.data('codeEditor', () => ({
     language: 'Plain text',
     formatError: '',
+    // Tab inserts two spaces until Ctrl+M switches it to moving the focus (and back), so
+    // that a keyboard user can always leave the field forwards too (WCAG 2.1.2, I16).
+    tabInserts: true,
+    get keysHint() {
+      return this.tabInserts
+        ? 'Tab inserts two spaces. Press Ctrl+M to make Tab move to the next field.'
+        : 'Tab moves to the next field. Press Ctrl+M to make Tab insert spaces.';
+    },
+    toggleTab(e) {
+      e.preventDefault();
+      this.tabInserts = !this.tabInserts;
+    },
     init() {
       this.language = this.$root.dataset.language || 'Plain text';
       this.$root.addEventListener('code-editor:language', (e) => {
@@ -223,7 +374,7 @@ document.addEventListener('alpine:init', () => {
       return this.$root.querySelector('textarea');
     },
     indent(e) {
-      if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!this.tabInserts || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
       e.preventDefault();
       const ta = e.target;
       ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end');
