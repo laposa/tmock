@@ -33,7 +33,6 @@ type Options struct {
 	Catalog Catalog
 	Logger  *slog.Logger // nil means slog.Default()
 
-	APIKey                 string        // SERVICES_API_KEY: sent upstream as Apikey
 	RemoveForwardedHeaders bool          // PROXY_REMOVE_FORWARDED_HEADERS
 	UpstreamTimeout        time.Duration // PROXY_UPSTREAM_TIMEOUT: connect and wait for response headers; 0 = 30s
 	CORSAllowedOrigins     []string      // PROXY_CORS_ALLOWED_ORIGINS; empty reflects any origin (spec §9.5)
@@ -288,9 +287,6 @@ func (p *Proxy) rewrite(pr *httputil.ProxyRequest) {
 	if u := target.User; u != nil && h.Get("Authorization") == "" {
 		pass, _ := u.Password()
 		out.SetBasicAuth(u.Username(), pass)
-	}
-	if p.opts.APIKey != "" {
-		h.Set("Apikey", p.opts.APIKey)
 	}
 	// "mocked" means a scenario applies, even though the request still goes upstream.
 	setTmockHeaders(h, status(ex.sel), ex.sel)

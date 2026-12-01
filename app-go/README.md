@@ -352,7 +352,6 @@ Invalid values stop start-up with a list of every problem found. Booleans accept
 | `PROXY_UPSTREAM_TIMEOUT` | `30s` | For connecting, the TLS handshake and the response headers, each; not the body |
 | `PROXY_REMOVE_FORWARDED_HEADERS` | `false` | `true`: strip `x-forwarded-host`, `-port`, `-proto`, `-scheme`, `x-scheme` and `x-forwarded-server` upstream |
 | `PROXY_CORS_ALLOWED_ORIGINS` | any origin | Comma-separated origins the proxy's CORS answers reflect |
-| `SERVICES_API_KEY` | — | Sent as `Apikey` with every upstream request (spec §9.7 P1 discusses limiting it) |
 | `SERVICES_UPSTREAM_OVERRIDES` | — | `path::url,path::url`: upstream URLs that replace the stored ones |
 
 An upstream URL may carry credentials (`https://user:pass@api.example.com`): the proxy sends
@@ -428,6 +427,13 @@ docker run -d --name tmock -p 3000:3000 \
   requests, under Kubernetes' default 30 s grace period.
 - **The filesystem** can be read-only (`--read-only`): tmock writes nothing to disk.
 - **Time zone:** set `TZ` for the `date` filter of templates; the image has the zone data.
+- **Who gets an account:** any dashboard user can create services and scenarios, and a
+  scenario's response (or an upstream's) is served on the dashboard's own origin. A
+  scenario that answers with HTML and a script runs that script as whoever opens its URL,
+  with their session. Give dashboard accounts only to people you would trust as admins
+  (spec §9.7 P2, declined).
+- **Password changes** end the user's other sessions; an admin's reset ends all of them
+  (spec §9.7 P3).
 
 ### Migrations and the first admin
 
@@ -533,6 +539,8 @@ on the console.
 | Scenario headers | Any header | `Content-Length`, `Transfer-Encoding`, `Trailer` and hop-by-hop headers are refused |
 | `PROXY_REMOVE_FORWARDED_HEADERS` | Any value, even `false`, turned it on | `true`/`false` as written |
 | Configuration | `NODE_ENV` | `TMOCK_ENV` |
+| `SERVICES_API_KEY` | Sent as `Apikey` to every upstream | Removed; tmock warns at start-up if it is still set. Upstreams that need a key get it from the client's own `Apikey` header, or from credentials in the service's upstream URL (Basic auth) |
+| Password change | Other sessions stay valid | Changing your own password logs out your other sessions; an admin's reset logs the user out everywhere |
 | Body editor | Syntax highlighting | Plain text area with "Format JSON" |
 | Proxy CORS | On every route | Proxy only, with an optional allow-list |
 | Logs | Plain console lines | Console lines plus named, structured events; optional export to OpenTelemetry |

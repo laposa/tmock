@@ -182,8 +182,8 @@ type loaderFunc func(context.Context) (store.CatalogData, error)
 
 func (f loaderFunc) Load(ctx context.Context) (store.CatalogData, error) { return f(ctx) }
 
-// Spec §2.4.3: a proxied request logs neither SERVICES_API_KEY nor the client's
-// credentials and header values, on success or when the upstream fails.
+// Spec §2.4.3: a proxied request logs neither the client's credentials nor its header
+// values, on success or when the upstream fails.
 func TestProxiedRequestNeverLogsSecrets(t *testing.T) {
 	t.Parallel()
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -205,7 +205,7 @@ func TestProxiedRequestNeverLogsSecrets(t *testing.T) {
 		}}, nil
 	}), catalog.Options{TTL: time.Minute, Logger: logger})
 	h := server.New(server.Options{Logger: logger, Proxy: proxy.New(proxy.Options{
-		Catalog: cat, Logger: logger, APIKey: "services-api-key-value"})})
+		Catalog: cat, Logger: logger})})
 
 	for _, path := range []string{"/api/proxy/svc/a", "/api/proxy/down/a"} {
 		r := httptest.NewRequest("POST", path, strings.NewReader("request-body-value"))
@@ -220,7 +220,7 @@ func TestProxiedRequestNeverLogsSecrets(t *testing.T) {
 		t.Fatalf("records: %+v", logs.All())
 	}
 	for _, r := range logs.All() {
-		for _, s := range []string{"services-api-key-value", "tmck_token-value", "authorization-value", "cookie-value",
+		for _, s := range []string{"tmck_token-value", "authorization-value", "cookie-value",
 			"client-apikey-value", "custom-header-value", "request-body-value", "response-body-value", "upstream-cookie-value"} {
 			if strings.Contains(r.Text(), s) {
 				t.Errorf("record leaks %q: %s", s, r.Text())

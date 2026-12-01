@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/mail"
 	"strings"
 	"unicode/utf8"
@@ -124,9 +125,15 @@ func (a *App) UpdateUser(ctx context.Context, actor Actor, id int64, p UserPatch
 			return User{}, err
 		}
 	}
+	// A new password ends the user's sessions (spec §9.7 P3), except the one an admin
+	// changing their own password works in.
+	var keep []byte
+	if actor.UserID == id {
+		keep = sessionFrom(ctx)
+	}
 	var newEmail string
-	u, changed, err := a.users.Modify(ctx, id, func(cur store.User, admins int) (store.UserFields, error) {
-		f := store.UserFields{Name: cur.Name, Email: cur.Email, PasswordHash: hash, Admin: cur.Admin}
+	u, m, err := a.users.Modify(ctx, id, func(cur store.User, admins int) (store.UserFields, error) {
+		f := store.UserFields{Name: cur.Name, Email: cur.Email, PasswordHash: hash, Admin: cur.Admin, KeepSession: keep}
 		if s, ok := name.Get(); ok {
 			f.Name = s
 		}
@@ -145,8 +152,8 @@ func (a *App) UpdateUser(ctx context.Context, actor Actor, id int64, p UserPatch
 	if err != nil {
 		return User{}, StoreError(err, userNotFound(id), emailTaken(newEmail))
 	}
-	if changed {
-		a.entityChanged(ctx, actor, logx.EntityUser, u.ID, logx.ActionUpdate)
+	if m.Changed {
+		a.entityChanged(ctx, actor, logx.EntityUser, u.ID, logx.ActionUpdate, sessionsEnded(setPW, m)...)
 	}
 	return UserFromStore(u), nil
 }
@@ -216,12 +223,15 @@ func (a *App) UpdateProfile(ctx context.Context, userID int64, p ProfilePatch) (
 			return User{}, err
 		}
 	}
+	// A new password ends the user's other sessions; the one they changed it in stays, so
+	// they stay logged in (spec §9.7 P3).
+	keep := sessionFrom(ctx)
 	var newEmail string
-	u, changed, err := a.users.Modify(ctx, userID, func(cur store.User, _ int) (store.UserFields, error) {
+	u, m, err := a.users.Modify(ctx, userID, func(cur store.User, _ int) (store.UserFields, error) {
 		if setPW && cur.PasswordHash != checked {
 			return store.UserFields{}, InvalidField("currentPassword", wrongCurrent)
 		}
-		f := store.UserFields{Name: cur.Name, Email: cur.Email, PasswordHash: hash, Admin: cur.Admin}
+		f := store.UserFields{Name: cur.Name, Email: cur.Email, PasswordHash: hash, Admin: cur.Admin, KeepSession: keep}
 		if s, ok := name.Get(); ok {
 			f.Name = s
 		}
@@ -234,10 +244,33 @@ func (a *App) UpdateProfile(ctx context.Context, userID int64, p ProfilePatch) (
 	if err != nil {
 		return User{}, StoreError(err, userNotFound(userID), emailTaken(newEmail))
 	}
-	if changed {
-		a.entityChanged(ctx, UserActor(userID), logx.EntityUser, u.ID, logx.ActionUpdate)
+	if m.Changed {
+		a.entityChanged(ctx, UserActor(userID), logx.EntityUser, u.ID, logx.ActionUpdate, sessionsEnded(setPW, m)...)
 	}
 	return UserFromStore(u), nil
+}
+
+// sessionsEnded is the tmock.sessions.deleted attribute of a password change's
+// tmock.entity.changed event (spec §2.4.2, §9.7 P3), or nothing without a new password.
+func sessionsEnded(newPassword bool, m store.Modified) []slog.Attr {
+	if !newPassword {
+		return nil
+	}
+	return []slog.Attr{slog.Int64(logx.AttrSessionsDeleted, m.SessionsDeleted)}
+}
+
+type sessionKey struct{}
+
+// WithSession returns ctx carrying the id of the session the request is made in (the
+// guards set it, internal/auth). When users change their own password, UpdateProfile and
+// UpdateUser keep that session and end the others.
+func WithSession(ctx context.Context, id []byte) context.Context {
+	return context.WithValue(ctx, sessionKey{}, id)
+}
+
+func sessionFrom(ctx context.Context) []byte {
+	id, _ := ctx.Value(sessionKey{}).([]byte)
+	return id
 }
 
 func checkName(v *httpx.Validator, s string) {

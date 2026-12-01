@@ -157,6 +157,9 @@ func runServer(ctx context.Context, logger *slog.Logger, cfg config.Config, pool
 		Logger:    logger,
 	})
 	uc := app.New(pool, app.Options{Logger: logger, Hasher: password.Default, Catalog: cat})
+	for _, name := range cfg.Ignored {
+		logger.Warn(name + " is set but is no longer supported and has no effect; see spec §9.7 and the README's migration notes")
+	}
 	if cfg.DevStaticDir != "" {
 		logger.Warn(fmt.Sprintf("DEV_STATIC_DIR is set: /static/ is served from %s, uncached, with live reload (development only)", cfg.DevStaticDir))
 	}
@@ -168,7 +171,6 @@ func runServer(ctx context.Context, logger *slog.Logger, cfg config.Config, pool
 		Proxy: proxy.New(proxy.Options{
 			Catalog:                cat,
 			Logger:                 logger,
-			APIKey:                 cfg.ServicesAPIKey,
 			RemoveForwardedHeaders: cfg.ProxyRemoveForwardedHeaders,
 			UpstreamTimeout:        cfg.ProxyUpstreamTimeout,
 			CORSAllowedOrigins:     cfg.ProxyCORSAllowedOrigins,

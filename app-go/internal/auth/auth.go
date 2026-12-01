@@ -119,6 +119,17 @@ func (s *Sessions) User(r *http.Request) (app.User, error) {
 	return app.UserFromStore(u), nil
 }
 
+// Context returns r's context carrying u (UserFrom) and the id of r's session
+// (app.WithSession), as the guards pass it on: a password change keeps the session it is
+// made in and ends the user's others (spec §9.7 P3).
+func (s *Sessions) Context(r *http.Request, u app.User) context.Context {
+	ctx := WithUser(r.Context(), u)
+	if raw, ok := tokenFrom(r); ok {
+		ctx = app.WithSession(ctx, s.id(raw))
+	}
+	return ctx
+}
+
 // End deletes the request's session, if there is one, and expires the cookie. It logs
 // tmock.auth.logout when a session was deleted. Ending without a session is not an
 // error, so logging out twice is harmless.

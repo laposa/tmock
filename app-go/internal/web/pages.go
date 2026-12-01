@@ -29,7 +29,7 @@ func (u *ui) guarded(admin bool, page func(http.ResponseWriter, *http.Request, a
 			redirect(w, r, "/")
 			return
 		}
-		page(w, r.WithContext(auth.WithUser(r.Context(), user)), user)
+		page(w, r.WithContext(u.sessions.Context(r, user)), user)
 	})
 }
 
