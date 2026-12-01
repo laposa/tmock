@@ -86,7 +86,6 @@ func TestValues(t *testing.T) {
 		"SESSION_SECRET":                 secret,
 		"DISABLE_CACHE":                  "1",
 		"CACHE_TTL":                      "5s",
-		"SERVICES_API_KEY":               "key",
 		"SERVICES_UPSTREAM_OVERRIDES":    " users::https://staging.example.com/users , products::http://localhost:9000 ",
 		"PROXY_REMOVE_FORWARDED_HEADERS": "true",
 		"PROXY_UPSTREAM_TIMEOUT":         "2m",
@@ -99,7 +98,7 @@ func TestValues(t *testing.T) {
 	if !c.Production() || c.Port != 8080 || c.TZ.String() != "Europe/Dublin" || string(c.SessionSecret) != secret || c.SessionSecretGenerated {
 		t.Errorf("basics %+v", c)
 	}
-	if !c.DisableCache || c.CacheTTL != 5*time.Second || c.ServicesAPIKey != "key" ||
+	if !c.DisableCache || c.CacheTTL != 5*time.Second ||
 		!c.ProxyRemoveForwardedHeaders || c.ProxyUpstreamTimeout != 2*time.Minute ||
 		c.LogLevel != slog.LevelDebug || c.LogFormat != "json" || !c.MigrateOnStart || c.Admin.Email != "admin@example.com" {
 		t.Errorf("values %+v", c)
@@ -335,5 +334,16 @@ func TestDevStaticDir(t *testing.T) {
 		"SESSION_SECRET": strings.Repeat("s", 32)})
 	if err == nil || !strings.Contains(err.Error(), "DEV_STATIC_DIR: is for development only") {
 		t.Errorf("production: %v", err)
+	}
+}
+
+// Spec §9.7 P1: SERVICES_API_KEY is gone. Set, it only shows up in Ignored, for a warning.
+func TestServicesAPIKeyIgnored(t *testing.T) {
+	c, err := load(t, map[string]string{"SERVICES_API_KEY": "key"})
+	if err != nil || !slices.Equal(c.Ignored, []string{"SERVICES_API_KEY"}) {
+		t.Errorf("set: %v, %v", c.Ignored, err)
+	}
+	if c, _ := load(t, nil); c.Ignored != nil {
+		t.Errorf("unset: %v", c.Ignored)
 	}
 }

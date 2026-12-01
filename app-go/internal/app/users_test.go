@@ -6,10 +6,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/laposa/tmock/app-go/internal/app"
+	"github.com/laposa/tmock/app-go/internal/db/dbtest"
 	"github.com/laposa/tmock/app-go/internal/httpx"
 	"github.com/laposa/tmock/app-go/internal/logx"
+	"github.com/laposa/tmock/app-go/internal/logx/logxtest"
+	"github.com/laposa/tmock/app-go/internal/store"
 )
 
 func TestUserValidation(t *testing.T) {
@@ -279,5 +283,75 @@ func TestUserChangedEvents(t *testing.T) {
 		if strings.Contains(e.Text(), "secret-password") || strings.Contains(e.Text(), "another-password") || strings.Contains(e.Text(), "@example.com") {
 			t.Errorf("%d: a password or an email was logged: %s", i, e.Text())
 		}
+	}
+}
+
+// Spec §9.7 P3: a new password ends the user's sessions; one changed by the users
+// themselves keeps the session they changed it in. tmock.entity.changed says how many
+// ended.
+func TestPasswordChangeEndsSessions(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Migrated(t)
+	logs, logger := logxtest.New()
+	a := app.New(pool, app.Options{Logger: logger, Hasher: fast})
+	users, sessions := store.NewUsers(pool), store.NewSessions(pool)
+	ctx := context.Background()
+	admin := addUser(t, users, "admin@example.com", "admin-pass-1", fast)
+	bob, err := a.CreateUser(ctx, app.UserActor(admin.ID), app.UserInput{Name: "Bob", Email: "bob@example.com", Password: "bob-pass-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := func(user int64, id string) []byte {
+		t.Helper()
+		if err := sessions.Create(ctx, []byte(id), user, time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		return []byte(id)
+	}
+	alive := func(id []byte) bool {
+		_, err := sessions.User(ctx, id, time.Now())
+		return err == nil
+	}
+	lastEnded := func() string {
+		ev := logs.Events(logx.EventEntityChanged)
+		return ev[len(ev)-1].Attrs[logx.AttrSessionsDeleted]
+	}
+	a1, b1, b2 := session(admin.ID, "a1"), session(bob.ID, "b1"), session(bob.ID, "b2")
+	asAdmin := app.WithSession(ctx, a1)
+
+	// No new password, no ended session.
+	if _, err := a.UpdateUser(asAdmin, app.UserActor(admin.ID), bob.ID, app.UserPatch{Name: httpx.Some("Robert")}); err != nil {
+		t.Fatal(err)
+	}
+	if !alive(b1) || !alive(b2) || lastEnded() != "" {
+		t.Errorf("a rename ended sessions (attribute %q)", lastEnded())
+	}
+
+	// An admin resets Bob's password: all of Bob's sessions end, the admin's stays.
+	if _, err := a.UpdateUser(asAdmin, app.UserActor(admin.ID), bob.ID, app.UserPatch{Password: httpx.Some("new-pass-123")}); err != nil {
+		t.Fatal(err)
+	}
+	if alive(b1) || alive(b2) || !alive(a1) || lastEnded() != "2" {
+		t.Errorf("admin reset: b1 %v, b2 %v, a1 %v, attribute %q", alive(b1), alive(b2), alive(a1), lastEnded())
+	}
+
+	// Bob changes his own on My Account in session b3: b3 stays, b4 ends.
+	b3, b4 := session(bob.ID, "b3"), session(bob.ID, "b4")
+	_, err = a.UpdateProfile(app.WithSession(ctx, b3), bob.ID, app.ProfilePatch{
+		CurrentPassword: httpx.Some("new-pass-123"), NewPassword: httpx.Some("newer-pass-456")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !alive(b3) || alive(b4) || lastEnded() != "1" {
+		t.Errorf("own change: b3 %v, b4 %v, attribute %q", alive(b3), alive(b4), lastEnded())
+	}
+
+	// The admin changes their own on the Accounts page: their session stays.
+	a2 := session(admin.ID, "a2")
+	if _, err := a.UpdateUser(asAdmin, app.UserActor(admin.ID), admin.ID, app.UserPatch{Password: httpx.Some("admin-pass-2")}); err != nil {
+		t.Fatal(err)
+	}
+	if !alive(a1) || alive(a2) {
+		t.Errorf("admin's own change: a1 %v, a2 %v", alive(a1), alive(a2))
 	}
 }

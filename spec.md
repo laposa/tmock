@@ -278,7 +278,7 @@ Durations are logged in milliseconds as integers (`tmock.duration_ms`).
 | `tmock.auth.login.failed` | warn | wrong email or password | `client.address` (never the email or password) | I04 |
 | `tmock.auth.logout` | info | logout | `user.id` | I04 |
 | `tmock.session.swept` | debug | hourly sweep (§9.2) | `tmock.sessions.deleted` | I04 |
-| `tmock.entity.changed` | info | a service, scenario, client or user was created, updated or deleted, or a client token was generated or revoked | `tmock.entity.type`, `tmock.entity.id`, `tmock.entity.action` (`create` \| `update` \| `delete` \| `token-generate` \| `token-revoke` \| `disable-all`), `tmock.actor` (`user` \| `client-token`), `user.id` or `tmock.client.id`; for a service also `tmock.service` (its path after the change); for a scenario `tmock.service` and `tmock.scenario` (its name); for a client `tmock.client` (its name); for a user nothing more (never the email). `disable-all` has no `tmock.entity.id` and carries `tmock.clients.disabled` (how many) | I05–I08 |
+| `tmock.entity.changed` | info | a service, scenario, client or user was created, updated or deleted, or a client token was generated or revoked | `tmock.entity.type`, `tmock.entity.id`, `tmock.entity.action` (`create` \| `update` \| `delete` \| `token-generate` \| `token-revoke` \| `disable-all`), `tmock.actor` (`user` \| `client-token`), `user.id` or `tmock.client.id`; for a service also `tmock.service` (its path after the change); for a scenario `tmock.service` and `tmock.scenario` (its name); for a client `tmock.client` (its name); for a user nothing more (never the email). `disable-all` has no `tmock.entity.id` and carries `tmock.clients.disabled` (how many) A password change (§9.7 P3) also carries `tmock.sessions.deleted`: how many of the user's sessions it ended | I05–I08 |
 | `tmock.catalog.rebuilt` | debug | a new snapshot is in place (§7.2) | `tmock.duration_ms`, `tmock.catalog.services`, `tmock.catalog.scenarios`, `tmock.catalog.clients` | I09 |
 | `tmock.catalog.rebuild_failed` | error | the rebuild failed; the old snapshot stays | `error.type`, `exception.message` | I09 |
 | `tmock.proxy.request` | info | each proxy request (§7.9) | `http.request.method`, `url.path`, `url.query`, `http.response.status_code`, `client.address`, `tmock.service`, `server.address` (upstream host), `tmock.duration_ms`, `http.response.body.size` (when known); from I10 also `tmock.client`, `tmock.scenario`, `tmock.mocked` (array of `status`, `headers`, `body`), `tmock.proxy_skipped` | I09, I10 |
@@ -293,7 +293,7 @@ not stored by tmock and carries no before/after values (an audit log stays in §
 #### 2.4.3 What is never logged
 
 Passwords and password hashes, session cookie values and session ids, client tokens, the
-`X-Client-Token`, `Authorization`, `Cookie`, `Set-Cookie` and `Apikey` headers, `SERVICES_API_KEY`,
+`X-Client-Token`, `Authorization`, `Cookie`, `Set-Cookie` and `Apikey` headers,
 `SESSION_SECRET`, `OTEL_EXPORTER_OTLP_HEADERS`, database passwords (the DSN is logged with the
 password masked), and request or response bodies. Header values in general are not logged. Login
 failures do not record the email that was tried.
@@ -476,7 +476,7 @@ configuration can be reused with few edits.
 | `SESSION_SECRET` | random per process outside production | Secret for hashing session IDs; at least 32 characters (for example `openssl rand -base64 48`) |
 | `DISABLE_CACHE` | `false` | `true` → the proxy reads the DB on every request |
 | `CACHE_TTL` | `10m` | Catalog cache TTL (Go duration) |
-| `SERVICES_API_KEY` | — | If set, the `Apikey` header is added to every upstream request |
+| ~~`SERVICES_API_KEY`~~ | — | Removed (§9.7 P1). If it is still set, start-up warns that it has no effect |
 | `SERVICES_UPSTREAM_OVERRIDES` | — | `path::url,path::url` overrides of upstream URLs |
 | `PROXY_REMOVE_FORWARDED_HEADERS` | `false` | `true` → strip `x-forwarded-host`, `-port`, `-proto`, `-scheme`, `x-scheme`, `x-forwarded-server` from upstream requests |
 | `PROXY_UPSTREAM_TIMEOUT` | `30s` | Timeout for upstream requests (Go duration): connecting, the TLS handshake and waiting for the response headers, each; not the body (§7.7) |
@@ -1091,7 +1091,6 @@ response. The content-type fallback looks at the rendered body. A status without
 - **Host:** set to the upstream host.
 - **Request headers:** the client's headers minus hop-by-hop headers. `X-Forwarded-For` is not
   added (use `ReverseProxy.Rewrite`, never `Director`). In addition:
-  - `Apikey: $SERVICES_API_KEY` when set;
   - the six forwarded headers are removed when `PROXY_REMOVE_FORWARDED_HEADERS=true`;
   - `x-tmock-status: mocked|proxied`, `x-tmock-client: <name>` (if a client matched) and
     `x-tmock-scenario: <name>` (if a scenario matched). `mocked` means "a scenario applies", even
@@ -1404,12 +1403,31 @@ One line per API and UI request: `<ip> <METHOD> <url> <status> <ms>ms`, through 
 The line is the message of the `tmock.http.request` event (§2.4.2), with the same data as
 attributes. Proxy requests are logged by the proxy instead (§7.9), not twice.
 
-### 9.7 Open security proposals
+### 9.7 Security proposals
 
 Found in the code review after I13. Each one changes behaviour that this spec asks for, so
-each needs a decision before it is built. They matter when not every dashboard user is
+each needed a decision before it was built. They matter when not every dashboard user is
 fully trusted: any logged-in user, not only an admin, can create services and scenarios.
-Until a decision is made, the current behaviour stays.
+
+**Decisions (after I17):**
+
+- **P1: removed.** `SERVICES_API_KEY` is gone altogether, rather than limited to listed
+  hosts (option a): tmock adds no `Apikey` header to any upstream request. A client's own
+  `Apikey` header still passes unchanged, like any other header, and is never logged
+  (§2.4.3). If the variable is still set (configuration carried over from the legacy
+  app), start-up logs a warning that it has no effect (`config.Config.Ignored`), since
+  upstreams that relied on it now answer differently.
+- **P2: declined.** Mock and upstream responses keep running on the dashboard's origin
+  (option c). Dashboard users must therefore be trusted as much as admins; this is
+  documented in the README's deployment notes.
+- **P3: adopted as proposed**, with one addition: an admin who changes their own password on
+  the Accounts page also keeps the session they did it in. `store.Users.Modify` deletes the
+  sessions (all but `UserFields.KeepSession`) in the transaction that stores the new hash;
+  the guards put the request's session id into the context (`auth.Sessions.Context`,
+  `app.WithSession`), and `tmock.entity.changed` of a password change carries
+  `tmock.sessions.deleted`.
+
+The proposals as they were made:
 
 **P1 — `SERVICES_API_KEY` goes to every upstream** (§4.2, §7.7).
 
@@ -1894,6 +1912,8 @@ a compatibility commitment.
 | `PROXY_REMOVE_FORWARDED_HEADERS` | Any value, even `false`, enabled it | Parsed as a boolean |
 | Conditions | IPv4-only CIDR; JS regex syntax | IPv4 and IPv6; RE2 regex syntax |
 | Config | `NODE_ENV` | `TMOCK_ENV` |
+| Upstream API key | `SERVICES_API_KEY` sent as `Apikey` to every upstream | Removed (§9.7 P1); start-up warns if it is still set |
+| Password change | Other sessions stay valid | Ends the user's other sessions; an admin's reset ends them all (§9.7 P3) |
 | Look | Vuetify, dark/indigo | Similar dark/indigo look in plain CSS, with values copied from the legacy app (§10.6); built from separate components (§10.7) |
 | Body editor | CodeMirror with highlighting | Plain textarea with "Format JSON" |
 | Proxy CORS | `CORS_*` reflection on all routes | Proxy only, with an optional allow-list |

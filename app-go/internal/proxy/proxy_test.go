@@ -195,9 +195,10 @@ func TestRequestHeaders(t *testing.T) {
 		t.Errorf("X-Forwarded-For = %v", got)
 	}
 
-	s = send(Options{APIKey: "key-123", RemoveForwardedHeaders: true}, forwarded...)
-	if s.Header.Get("Apikey") != "key-123" {
-		t.Errorf("Apikey = %q", s.Header.Get("Apikey"))
+	// No Apikey is added: SERVICES_API_KEY is gone (spec §9.7 P1); a client's own passes.
+	s = send(Options{RemoveForwardedHeaders: true}, append(forwarded, "Apikey", "client-key")...)
+	if s.Header.Get("Apikey") != "client-key" {
+		t.Errorf("Apikey = %q, want the client's", s.Header.Get("Apikey"))
 	}
 	for i := 0; i < len(forwarded); i += 2 {
 		if got := s.Header.Get(forwarded[i]); got != "" {
@@ -443,7 +444,7 @@ func TestClientCancelIsNotAnUpstreamFailure(t *testing.T) {
 func TestProxyRequestEvent(t *testing.T) {
 	up, _ := echoUpstream(t)
 	logs, logger := logxtest.New()
-	p := New(Options{Catalog: services("svc", up.URL), Logger: logger, APIKey: "api-key-value"})
+	p := New(Options{Catalog: services("svc", up.URL), Logger: logger})
 	do(p, "GET", "/api/proxy/svc/a/b?x=1", nil, "X-Real-Ip", "10.1.2.3", "X-Client-Token", "tmck_secret",
 		"Authorization", "Bearer auth-value", "Cookie", "c=cookie-value")
 

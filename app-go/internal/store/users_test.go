@@ -123,22 +123,22 @@ func TestUsersModify(t *testing.T) {
 	same := func(cur store.User, _ int) (store.UserFields, error) {
 		return store.UserFields{Name: cur.Name, Email: cur.Email, Admin: cur.Admin}, nil
 	}
-	if got, changed, err := users.Modify(ctx, bob.ID, same); err != nil || changed || got != bob {
-		t.Errorf("no change: %+v, %v, %v", got, changed, err)
+	if got, m, err := users.Modify(ctx, bob.ID, same); err != nil || m.Changed || got != bob {
+		t.Errorf("no change: %+v, %v, %v", got, m, err)
 	}
 
-	got, changed, err := users.Modify(ctx, bob.ID, func(cur store.User, admins int) (store.UserFields, error) {
+	got, m, err := users.Modify(ctx, bob.ID, func(cur store.User, admins int) (store.UserFields, error) {
 		return store.UserFields{Name: "Robert", Email: cur.Email, Admin: true}, nil
 	})
-	if err != nil || !changed || got.Name != "Robert" || !got.Admin || got.PasswordHash != "h1" {
-		t.Errorf("change: %+v, %v, %v", got, changed, err)
+	if err != nil || !m.Changed || got.Name != "Robert" || !got.Admin || got.PasswordHash != "h1" {
+		t.Errorf("change: %+v, %v, %v", got, m, err)
 	}
 	// A new password alone is a change.
-	got, changed, err = users.Modify(ctx, bob.ID, func(cur store.User, _ int) (store.UserFields, error) {
+	got, m, err = users.Modify(ctx, bob.ID, func(cur store.User, _ int) (store.UserFields, error) {
 		return store.UserFields{Name: cur.Name, Email: cur.Email, PasswordHash: "h2", Admin: cur.Admin}, nil
 	})
-	if err != nil || !changed || got.PasswordHash != "h2" {
-		t.Errorf("password: %+v, %v, %v", got, changed, err)
+	if err != nil || !m.Changed || got.PasswordHash != "h2" {
+		t.Errorf("password: %+v, %v, %v", got, m, err)
 	}
 
 	refused := errors.New("refused")

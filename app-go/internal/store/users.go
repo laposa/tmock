@@ -153,6 +153,15 @@ type UserFields struct {
 	Email        string
 	PasswordHash string
 	Admin        bool
+	// KeepSession is, with a new PasswordHash, the id of the one session that stays (the
+	// user changing their own password); nil ends them all.
+	KeepSession []byte
+}
+
+// Modified is what Modify did.
+type Modified struct {
+	Changed         bool  // false: nothing differed, nothing was written
+	SessionsDeleted int64 // sessions ended because the password changed
 }
 
 // Modify is a read-modify-write of the user with id, for the rules that depend on the
@@ -160,12 +169,13 @@ type UserFields struct {
 // lock that every other Modify and Delete also takes, so they run one after the other;
 // sessions and logins can still read users meanwhile. fn gets the user and the number of
 // admins, and returns the fields to store; an error from fn is returned as it is and
-// nothing changes. fn must not use the database. Modify returns the user as stored and
-// whether anything changed (fields equal to the stored ones, with no new password, are
-// not written), ErrNotFound, or ErrUnique for a taken email.
-func (r *Users) Modify(ctx context.Context, id int64, fn func(cur User, admins int) (UserFields, error)) (User, bool, error) {
+// nothing changes. fn must not use the database. A new password also ends the user's
+// sessions, all but KeepSession (spec §9.7 P3). Modify returns the user as stored and what
+// it did (fields equal to the stored ones, with no new password, are not written),
+// ErrNotFound, or ErrUnique for a taken email.
+func (r *Users) Modify(ctx context.Context, id int64, fn func(cur User, admins int) (UserFields, error)) (User, Modified, error) {
 	var out User
-	changed := false
+	var m Modified
 	err := r.locked(ctx, id, func(tx *sql.Tx, cur User, admins int) error {
 		f, err := fn(cur, admins)
 		if err != nil {
@@ -175,7 +185,7 @@ func (r *Users) Modify(ctx context.Context, id int64, fn func(cur User, admins i
 			out = cur
 			return nil
 		}
-		changed = true
+		m.Changed = true
 		hash := f.PasswordHash
 		if hash == "" {
 			hash = cur.PasswordHash
@@ -183,12 +193,24 @@ func (r *Users) Modify(ctx context.Context, id int64, fn func(cur User, admins i
 		out, err = scanUser(tx.QueryRowContext(ctx,
 			`UPDATE users SET name = $2, email = $3, password_hash = $4, admin = $5 WHERE id = $1 RETURNING `+userColumns,
 			id, f.Name, f.Email, hash, f.Admin))
+		if err != nil || f.PasswordHash == "" {
+			return err
+		}
+		// A new password ends the user's sessions, but KeepSession, in the same
+		// transaction (spec §9.7 P3): a session of someone who knew the old password does
+		// not outlive the change.
+		res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1 AND ($2::bytea IS NULL OR id <> $2)`,
+			id, bytesValue(f.KeepSession))
+		if err != nil {
+			return db.MapError(err)
+		}
+		m.SessionsDeleted, err = res.RowsAffected()
 		return err
 	})
 	if err != nil {
-		return User{}, false, err
+		return User{}, Modified{}, err
 	}
-	return out, changed, nil
+	return out, m, nil
 }
 
 // Delete removes the user with id, with their sessions (cascade), under the lock of

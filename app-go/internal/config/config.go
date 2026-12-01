@@ -33,7 +33,6 @@ type Config struct {
 	DisableCache bool          // DISABLE_CACHE
 	CacheTTL     time.Duration // CACHE_TTL
 
-	ServicesAPIKey              string            // SERVICES_API_KEY
 	UpstreamOverrides           map[string]string // SERVICES_UPSTREAM_OVERRIDES: service path → URL
 	ProxyRemoveForwardedHeaders bool              // PROXY_REMOVE_FORWARDED_HEADERS
 	ProxyUpstreamTimeout        time.Duration     // PROXY_UPSTREAM_TIMEOUT
@@ -45,6 +44,11 @@ type Config struct {
 
 	MigrateOnStart bool // MIGRATE_ON_START
 	Admin          Admin
+
+	// Ignored lists the variables that are set but no longer have any effect, for a
+	// warning at start-up: configuration carried over from the legacy app may still have
+	// them, and silently ignoring one would be hard to notice.
+	Ignored []string
 
 	// DevStaticDir (DEV_STATIC_DIR) serves /static/ from this directory instead of the
 	// embedded copy, and reloads the browser's styles when a file in it changes: for
@@ -141,7 +145,6 @@ func Load(lookup Lookup) (Config, error) {
 	c.DisableCache = p.bool("DISABLE_CACHE", false)
 	c.CacheTTL = p.duration("CACHE_TTL", 10*time.Minute)
 
-	c.ServicesAPIKey, _ = p.get("SERVICES_API_KEY")
 	c.UpstreamOverrides = p.overrides()
 	c.ProxyRemoveForwardedHeaders = p.bool("PROXY_REMOVE_FORWARDED_HEADERS", false)
 	c.ProxyUpstreamTimeout = p.duration("PROXY_UPSTREAM_TIMEOUT", 30*time.Second)
@@ -155,6 +158,12 @@ func Load(lookup Lookup) (Config, error) {
 	c.Admin.Name = p.string("ADMIN_NAME", "Admin")
 	c.Admin.Email, _ = p.get("ADMIN_EMAIL")
 	c.Admin.Password, _ = p.get("ADMIN_PASSWORD")
+
+	// SERVICES_API_KEY was sent as Apikey to every upstream, including ones any user can
+	// point at a server of their own; it was removed (spec §9.7 P1).
+	if _, ok := p.get("SERVICES_API_KEY"); ok {
+		c.Ignored = append(c.Ignored, "SERVICES_API_KEY")
+	}
 
 	if dir, ok := p.get("DEV_STATIC_DIR"); ok {
 		switch {

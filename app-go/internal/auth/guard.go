@@ -48,6 +48,6 @@ func (s *Sessions) guard(admin bool, next http.Handler) http.Handler {
 			httpx.WriteErr(w, r, s.logger, app.Forbidden("Only admins may do this"))
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), u)))
+		next.ServeHTTP(w, r.WithContext(s.Context(r, u)))
 	})
 }

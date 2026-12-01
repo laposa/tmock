@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -149,4 +150,36 @@ func (e *env) login2(t *testing.T, email, pw string) *http.Cookie {
 		t.Fatalf("login %s: %d %s", email, rec.Code, rec.Body)
 	}
 	return rec.Result().Cookies()[0]
+}
+
+// Spec §9.7 P3, through the API: a password changed on the profile keeps the session it
+// was changed in and ends the user's others; an admin's reset ends them all.
+func TestPasswordChangeEndsOtherSessions(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	here, elsewhere := e.login("bob@example.com"), e.login("bob@example.com")
+	rec := e.do("PATCH", "/api/user/profile", `{"currentPassword":"s3cret-pass","newPassword":"another-pass"}`, here)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("change: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/api/auth/me", "", here); rec.Code != http.StatusOK {
+		t.Errorf("the session the password was changed in: %d", rec.Code)
+	}
+	if rec := e.do("GET", "/api/auth/me", "", elsewhere); rec.Code != http.StatusUnauthorized {
+		t.Errorf("another session of the user: %d, want 401", rec.Code)
+	}
+
+	// An admin resets it: every session of the user ends.
+	admin := e.login("ann@example.com")
+	var me struct{ ID int64 }
+	_ = json.Unmarshal(e.do("GET", "/api/auth/me", "", here).Body.Bytes(), &me)
+	if rec := e.do("PATCH", fmt.Sprintf("/api/user/%d", me.ID), `{"password":"reset-by-admin"}`, admin); rec.Code != http.StatusOK {
+		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("GET", "/api/auth/me", "", here); rec.Code != http.StatusUnauthorized {
+		t.Errorf("after an admin's reset: %d, want 401", rec.Code)
+	}
+	if rec := e.do("GET", "/api/auth/me", "", admin); rec.Code != http.StatusOK {
+		t.Errorf("the admin's own session: %d", rec.Code)
+	}
 }

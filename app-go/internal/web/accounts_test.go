@@ -210,3 +210,22 @@ func TestMyAccount(t *testing.T) {
 		t.Errorf("no-JS save: %d %v", rec.Code, rec.Header())
 	}
 }
+
+// Spec §9.7 P3, in the dashboard: a password changed on My Account keeps the session it
+// was changed in and ends the user's other sessions.
+func TestMyAccountPasswordEndsOtherSessions(t *testing.T) {
+	t.Parallel()
+	h := newDBHandler(t)
+	here, elsewhere := uiSession(t, h), uiSession(t, h)
+	rec := send(h, "POST", "/my-account", url.Values{"name": {"Ann"}, "email": {"ann@example.com"},
+		"currentPassword": {"s3cret-pass"}, "newPassword": {"another-pass"}, "confirmPassword": {"another-pass"}}, here, true)
+	if rec.Code != 200 {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := serve(h, "GET", "/my-account", here, false); rec.Code != 200 {
+		t.Errorf("the session the password was changed in: %d", rec.Code)
+	}
+	if rec := serve(h, "GET", "/my-account", elsewhere, false); rec.Code != 303 || rec.Header().Get("Location") != "/login" {
+		t.Errorf("another session: %d %s, want a redirect to /login", rec.Code, rec.Header().Get("Location"))
+	}
+}
