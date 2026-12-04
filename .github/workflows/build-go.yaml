@@ -1,6 +1,6 @@
-# The Go rewrite (app-go/): tests and an image build, no publishing (spec §13.2, I17).
-# The legacy app's build.yaml is separate and unchanged.
-name: Test tmock (Go)
+# The Go app (app-go/): tests, then builds the image and pushes it to Docker Hub (spec §13.2).
+# The legacy app is published by build-legacy.yaml under its own tags.
+name: Build tmock
 on:
   workflow_dispatch:
   push:
@@ -9,64 +9,28 @@ on:
     paths:
     - app-go/**
     - .github/workflows/build-go.yaml
-  pull_request:
-    paths:
-    - app-go/**
-    - .github/workflows/build-go.yaml
+    - .github/workflows/test-go.yaml
 
 permissions:
   contents: read
 
 jobs:
   test:
+    uses: ./.github/workflows/test-go.yaml
+    secrets: inherit
+
+  publish:
+    needs: test
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app-go
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: tmock
-          POSTGRES_PASSWORD: tmock
-          POSTGRES_DB: tmock
-        ports:
-        - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U tmock"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 20
-    env:
-      # The DB integration and end-to-end tests run only with this set (spec §11.1).
-      TMOCK_TEST_DATABASE_URL: postgres://tmock:tmock@localhost:5432/tmock?sslmode=disable
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          # The toolchain the code is tested with locally and built with in the image.
-          go-version: '1.27.4'
-          cache-dependency-path: app-go/go.sum
-
-      - name: gofmt
+      - name: Generate new image tag
         run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then echo "Not formatted:"; echo "$unformatted"; exit 1; fi
-
-      - name: go vet
-        run: go vet ./...
-
-      - name: go test (unit, handler, DB integration, e2e smoke)
-        run: go test -count=1 ./...
-
-  image:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+          DATE=$(date +%y%m%d)
+          COMMIT_SHA=$(git rev-parse --short HEAD)
+          echo "IMAGE_NAME=laposa/tmock:master-${DATE}.${COMMIT_SHA}" >> "$GITHUB_ENV"
 
       # The base images are Docker Hardened Images, which need a Docker Hub login.
       - name: Login to dhi.io
@@ -76,14 +40,18 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build the image (not pushed)
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           file: app-go/Dockerfile
-          push: false
-          load: true
-          tags: tmock-go:ci
-
-      - name: The image runs
-        run: docker run --rm tmock-go:ci help
+          push: true
+          tags: |
+            laposa/tmock:latest
+            ${{ env.IMAGE_NAME }}

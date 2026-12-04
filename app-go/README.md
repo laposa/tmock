@@ -397,8 +397,12 @@ docker login dhi.io
 docker build -f app-go/Dockerfile -t tmock-go .     # or: make docker (in app-go/)
 ```
 
-CI (`.github/workflows/build-go.yaml`) runs the tests and builds the image on every pull
-request and push to `master` that touches `app-go/`; it does not publish images yet.
+CI runs the tests and builds the image on every pull request
+(`.github/workflows/test-go.yaml`). On a push to `master` that touches `app-go/`,
+`.github/workflows/build-go.yaml` runs the same checks and, if they pass, publishes
+`laposa/tmock:latest` and `laposa/tmock:master-<yymmdd>.<sha>` to Docker Hub. The legacy app
+is published as `laposa/tmock:legacy` and `laposa/tmock:legacy-<yymmdd>`
+(`build-legacy.yaml`).
 
 ### Running it
 

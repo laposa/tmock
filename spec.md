@@ -50,7 +50,8 @@ Conventions:
 ### 1.1 What stays untouched
 
 The rewrite MUST NOT modify `api/`, `app/`, the root `Dockerfile`, `README.md` (apart from an
-optional pointer to these documents) or `.github/workflows/build.yaml`. The legacy application stays
+optional pointer to these documents) or the legacy workflow, `.github/workflows/build-legacy.yaml`
+(formerly `build.yaml`; renamed when the Go app took over its image tags, §13.2). The legacy application stays
 buildable and deployable until it is deleted, which is a separate step after cutover (§13.3).
 
 ### 1.2 What is added
@@ -2053,6 +2054,16 @@ requests and pushes to `master` that touch `app-go/` (and on demand): gofmt, `go
 image (logging in to `dhi.io` with the existing `DOCKERHUB_*` secrets) and runs
 `tmock help` in it. Pushing images is a later step.
 
+Changed after I17: the Go app is now the primary application and is published.
+
+- `test-go.yaml` has the two jobs above ("Go tests" and "Go image"). It runs on every pull
+  request, without a path filter so that both can be required checks, and on demand.
+- `build-go.yaml` runs on pushes to `master` that touch `app-go/` (and on demand). It calls
+  `test-go.yaml` and, only if that passes, pushes `laposa/tmock:latest` and
+  `laposa/tmock:master-<yymmdd>.<sha>`, the tags the legacy app used before.
+- `build.yaml` is renamed to `build-legacy.yaml` and pushes `laposa/tmock:legacy` and
+  `laposa/tmock:legacy-<yymmdd>` instead.
+
 ### 13.3 Cutover
 
 1. Create a new, empty database for the Go app. Deploy the image; run `migrate` and `seed`.
@@ -2062,7 +2073,7 @@ image (logging in to `dhi.io` with the existing `DOCKERHUB_*` secrets) and runs
 4. Point services under test and automation at the Go instance. Proxy URLs are unchanged apart
    from the host; automation that calls the REST API is updated per §12.
 5. After sign-off, retire the legacy deployment and database.
-6. Delete `api/`, `app/`, the root `Dockerfile` and `build.yaml` in a separate PR, and move the Go
+6. Delete `api/`, `app/`, the root `Dockerfile` and `build-legacy.yaml` in a separate PR, and move the Go
    documentation into `README.md`.
 
 ---
@@ -2088,7 +2099,7 @@ image (logging in to `dhi.io` with the existing `DOCKERHUB_*` secrets) and runs
 - [ ] `go test ./...` passes. DB tests pass with `make test-db`.
 - [ ] No new direct `require` in `go.mod`, and no change to the `internal/archtest` allow-list,
       unless it is recorded in §3.2.
-- [ ] `api/`, `app/`, the root `Dockerfile` and `build.yaml` are unchanged.
+- [ ] `api/`, `app/`, the root `Dockerfile` and `build-legacy.yaml` are unchanged.
 - [ ] The "run & verify" section of `app-go/README.md` is updated.
 - [ ] If views changed: every new UI element is a component in `internal/views/components` with its
       own render test and its own section in `app.css`, and the class-attribute test passes (§10.7).

@@ -1,0 +1,85 @@
+# The Go app (app-go/): tests and an image build, nothing is published (spec §13.2).
+# Runs on every pull request, and from build-go.yaml before an image is published.
+name: Test tmock
+on:
+  workflow_dispatch:
+  workflow_call:
+  # No paths filter: "Go tests" and "Go image" are meant to be required checks, and a
+  # required check whose workflow is filtered out stays pending and blocks the merge.
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Go tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app-go
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: tmock
+          POSTGRES_PASSWORD: tmock
+          POSTGRES_DB: tmock
+        ports:
+        - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tmock"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      # The DB integration and end-to-end tests run only with this set (spec §11.1).
+      TMOCK_TEST_DATABASE_URL: postgres://tmock:tmock@localhost:5432/tmock?sslmode=disable
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # The toolchain the code is tested with locally and built with in the image.
+          go-version: '1.27.4'
+          cache-dependency-path: app-go/go.sum
+
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "Not formatted:"; echo "$unformatted"; exit 1; fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test (unit, handler, DB integration, e2e smoke)
+        run: go test -count=1 ./...
+
+  image:
+    name: Go image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The base images are Docker Hardened Images, which need a Docker Hub login.
+      - name: Login to dhi.io
+        uses: docker/login-action@v3
+        with:
+          registry: dhi.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build the image (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: app-go/Dockerfile
+          push: false
+          load: true
+          tags: tmock-go:ci
+
+      - name: The image runs
+        run: docker run --rm tmock-go:ci help
