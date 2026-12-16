@@ -1,5 +1,7 @@
 # T-Mock
 
+This document needs to be updated since https://github.com/laposa/tmock/issues/29
+
 T-Mock is a powerful HTTP mock and proxy service designed for testing and development. It intercepts HTTP requests destined for upstream services and returns predetermined mock responses based on configurable scenarios. Additionally, it can proxy requests to upstream services while applying transformations and templating.
 
 **Key Use Cases:**
